@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# PyInstaller build artifacts & large executables
+build/
+dist/
+*.exe
+
+# Generated reports & runtime output
+output/
+
+# Local personal settings & sensitive roster data
+app_config.json
+personnel_roster.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
