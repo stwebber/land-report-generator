@@ -199,9 +199,9 @@ class _PaperPreview:
         return size, self._wrap_lines(value, size, bold, max_w)
 
     def cell(self, x, y, w, h, value, size=12.5, bold=False, align="center",
-             valign="center"):
+             valign="center", right_value=None):
         self.rect(x, y, w, h)
-        if value is None or str(value) == "":
+        if (value is None or str(value) == "") and not right_value:
             return
         pad = 7
         fit_size, lines = self._fit_size(str(value), size, bold, w - pad * 2, h - 8)
@@ -221,6 +221,9 @@ class _PaperPreview:
                 self.text(x + w - pad, cy, line, fit_size, bold, anchor="e", justify="right")
             else:
                 self.text(x + w / 2, cy, line, fit_size, bold, anchor="center")
+        if right_value:
+            self.text(x + w - pad, y + h / 2, right_value, fit_size, bold,
+                      anchor="e", justify="right")
 
     def table(self, x, y, rows, fill_to=None):
         """rows: [(列高, [(欄寬, 文字, 選項 dict), ...]), ...]，回傳表格底部 y。
@@ -4723,37 +4726,44 @@ class ReportApp(ctk.CTk):
         t9_notify = (f"{box(d.get('notify_by_phone', False))} 電話通知  "
                      f"{box(d.get('notify_by_doc', False))} 發文通知\n通知人員簽章及日期：\n{notify_str}")
 
-        C = {"align": "center", "size": 12.5, "bold": True}
-        Lf = {"align": "left", "size": 12}
-        title_size = 15 if len(title_text) > 25 else (16 if len(title_text) > 22 else 18)
+        # 照產出 Word 實際版面（doc_generator）：邊界左右 12mm、表寬 7.32 吋，
+        # 欄寬與列高（pt）照 Word 設定換算紙面座標，表格不撐滿整頁，
+        # 附註在表格下方、頁面下半部留白，與產出 Word 相同。
+        C = {"align": "center", "size": 11.5, "bold": True}
+        Lf = {"align": "left", "size": 11}
+        title_size = 14 if len(title_text) > 25 else (15 if len(title_text) > 22 else 16)
         rows = [
-            (58, [(682, title_text, {"align": "center", "size": title_size, "bold": True})]),
-            (96, [(102, "申請案號", C), (580, t1, Lf)]),
-            (84, [(102, "退還種類", C), (580, t2, Lf)]),
-            (92, [(682, t3, Lf)]),
-            (52, [(102, "退還方式", C),
-                  (580, f"{box(d.get('pay_cash', False))} 領取現金    "
+            (51, [(703, title_text, {"align": "center", "size": title_size, "bold": True})]),
+            (85, [(106, "申請案號", C), (597, t1, Lf)]),
+            (75, [(106, "退還種類", C), (597, t2, Lf)]),
+            (83, [(703, t3, Lf)]),
+            (45, [(106, "退還方式", C),
+                  (597, f"{box(d.get('pay_cash', False))} 領取現金    "
                         f"{box(d.get('pay_check', False))} 領取支票："
                         f"{box(d.get('check_mail', False))} 郵寄（自行檢附回郵信封）        "
                         f"{box(d.get('check_self', False))} 親自領取", Lf)]),
-            (118, [(102, "委任關係", C),
-                   (272, t5_del, {"align": "left", "size": 12, "valign": "top"}),
-                   (76, "領訖人\n簽章", C),
-                   (232, t5_rec, {"align": "left", "size": 11.5, "valign": "top"})]),
-            (54, [(102, "備註", C), (580, d.get('note', ''), {"align": "left", "size": 11.5})]),
-            (62, [(164, "核定退還規費", C),
-                  (518, t7, {"align": "center", "size": 15, "bold": True})]),
-            (46, [(224, "第二課承辦\n及決行人員", {"align": "center", "size": 12, "bold": True}),
-                  (152, "退費通知", C), (150, "會辦人員", C), (156, "退費人員", C)]),
-            (112, [(224, "", Lf), (152, t9_notify, {"align": "center", "size": 10.5, "valign": "top"}),
-                   (150, "", Lf), (156, "", Lf)]),
+            (107, [(106, "委任關係", C),
+                   (280, t5_del, {"align": "left", "size": 11, "valign": "top"}),
+                   (72, "領訖人\n簽章", C),
+                   (245, t5_rec, {"align": "left", "size": 10.5, "valign": "top"})]),
+            (48, [(106, "備註", C), (597, d.get('note', ''), {"align": "left", "size": 10.5})]),
+            (56, [(154, "核定退還規費", C),
+                  (549, t7, {"align": "center", "size": 14, "bold": True})]),
+            (37, [(202, "第二課承辦\n及決行人員", {"align": "center", "size": 11, "bold": True}),
+                  (184, "退費通知", {"align": "center", "size": 11, "bold": True}),
+                  (144, "會辦人員", {"align": "center", "size": 11, "bold": True}),
+                  (173, "退費人員", {"align": "center", "size": 11, "bold": True})]),
+            (101, [(202, "", Lf), (184, t9_notify, {"align": "center", "size": 9.5, "valign": "top"}),
+                   (144, "", Lf), (173, "", Lf)]),
         ]
-        y = p.table(56, 40, rows, fill_to=955)
+        y = p.table(46, 38, rows)
         notes = ["註1：本簽辦單應以收文方式辦理。",
                  "註2：申領退還地政規費，申請人（或代理人）應檢具自行收納款項統一收據第一聯正本辦理，如因收據遺失並檢具切結書或於備註欄切結。",
                  "正本：本所收費員    副本：本所承辦員"]
-        for i, note in enumerate(notes):
-            p.text(56, y + 20 + (0, 27, 80)[i], note, 11, anchor="nw", wrap=682, justify="left")
+        ny = y + 6
+        for note in notes:
+            p.text(46, ny, note, 9, anchor="nw", wrap=703, justify="left")
+            ny += len(p._wrap_lines(note, 9, False, 703)) * 15 + 3
 
     # ---------- 改期複丈簽呈（公文版面：右上案類別框＋標題＋內文） ----------
     def _preview_reschedule(self, p, d):
@@ -4812,12 +4822,12 @@ class ReportApp(ctk.CTk):
     def _preview_building(self, p, d):
         agency = d.get('title_agency', '南投縣草屯地政事務所').strip() or '南投縣草屯地政事務所'
         year = d.get('year', '115').strip() or '115'
-        p.text(397, 66, f"{agency}{year}年度新成屋三維圖資檢查表", 19, bold=True)
+        p.text(397, 88, f"{agency}{year}年度新成屋三維圖資檢查表", 18, bold=True)
         date_y, date_m, date_d = (d.get('date_y', '').strip(), d.get('date_m', '').strip(),
                                   d.get('date_d', '').strip())
         date_str = (f"填表日期: {date_y} 年 {date_m} 月 {date_d} 日"
                     if (date_y or date_m or date_d) else "填表日期:     年    月    日")
-        p.text(76, 104, date_str, 13, anchor="w")
+        p.text(86, 118, date_str, 13, anchor="w")
         case_y = d.get('case_y', '').strip()
         case_word = d.get('case_word', '草建').strip() or '草建'
         case_no = d.get('case_no', '').strip()
@@ -4846,23 +4856,28 @@ class ReportApp(ctk.CTk):
                       f"建號: ( {bld_no} )登畢後填寫" if bld_no else "建號: (      )登畢後填寫"]
         if d.get('note', '').strip():
             note_lines.append(d.get('note', '').strip())
+        # 照產出 Word 實際版面（doc_generator）：邊界 20mm、表寬 170mm，
+        # 欄寬照範本 grid [1260,1841,3343,3184]、列高照範本 twips 換算，
+        # 表格不撐滿整頁（簽核欄後下半部留白），與產出 Word 相同。
         C = {"align": "center", "size": 13, "bold": True}
+        L13 = {"align": "center", "size": 13}
         rows = [
-            (196, [(642, info, {"align": "left", "size": 13.5, "valign": "top"})]),
-            (46, [(642, "檢查內容", C)]),
+            (140, [(642, info, {"align": "left", "size": 12, "valign": "top"})]),
+            (30, [(642, "檢查內容", C)]),
         ]
         for label, is_yes in check_items:
-            rows.append((46, [(642, f" {label}　　{'■是□否' if is_yes else '□是■否'}",
-                               {"align": "left", "size": 13.5})]))
+            rows.append((30, [(642, f" {label}",
+                               {"align": "left", "size": 12,
+                                "right_value": "■是□否" if is_yes else "□是■否"})]))
         rows += [
-            (92, [(90, "備註", C),
-                  (552, "\n".join(note_lines), {"align": "left", "size": 13, "valign": "top"})]),
-            (50, [(220, "承辦員", C), (222, "檢查人員", C), (200, "課長", C)]),
-            (150, [(220, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
-                   (222, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
-                   (200, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"})]),
+            (50, [(84, "備註", L13),
+                  (558, "\n".join(note_lines), {"align": "left", "size": 11.5, "valign": "top"})]),
+            (33, [(207, "承辦員", L13), (223, "檢查人員", L13), (212, "課長", L13)]),
+            (107, [(207, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
+                   (223, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
+                   (212, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"})]),
         ]
-        p.table(76, 128, rows, fill_to=1083)
+        p.table(76, 136, rows)
 
     # ---------- 囑託事項表（7 列，機關不寫死） ----------
     def _preview_commission(self, p, d):
