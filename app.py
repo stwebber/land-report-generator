@@ -425,9 +425,10 @@ class ReportApp(tk.Tk):
         self.f5_note = tk.StringVar(value=saved_f5.get("note", ""))
 
         # -------------------------------------------------------------
-        # 表單 6: 法院囑託事項表 (法官現場囑託事項紀錄表)
+        # 表單 6: 囑託事項表（法院／鎮公所調解委員會／自訂機關）
         # -------------------------------------------------------------
         saved_f6 = cfg.get("form6", {})
+        self.f6_agency_type = tk.StringVar(value=saved_f6.get("agency_type", "法院"))
         self.f6_court_name = tk.StringVar(value=saved_f6.get("court_name", "臺灣南投地方法院"))
         self.f6_doc_no = tk.StringVar(value=saved_f6.get("doc_no", ""))
         self.f6_county = tk.StringVar(value=saved_f6.get("county", "南投縣"))
@@ -709,7 +710,7 @@ class ReportApp(tk.Tk):
             ("📋 溢繳簽辦單", 2),
             ("📅 改期複丈簽呈", 3),
             ("🏢 建物檢查表", 4),
-            ("⚖️ 法院囑託事項表", 5)
+            ("⚖️ 囑託事項表", 5)
         ]
         
         self.tab_buttons = []
@@ -908,7 +909,7 @@ class ReportApp(tk.Tk):
         self.create_form_template_3()   # 溢繳地政規費退還簽辦單 (idx 2)
         self.create_form_template_2()   # 改期複丈簽呈 (idx 3)
         self.create_form_template_5()   # 建物檢查表 (idx 4)
-        self.create_form_template_6()   # 法院囑託事項表 (idx 5)
+        self.create_form_template_6()   # 囑託事項表 (idx 5)
 
         self.switch_to_tab(self.current_template_idx.get())
     # =========================================================================
@@ -1392,7 +1393,7 @@ class ReportApp(tk.Tk):
     # =========================================================================
     def _load_courts(self):
         """從 JSON 讀取法院清單"""
-        default = ["臺灣南投地方法院", "臺灣南投地方法院埔里簡易庭", "臺灣臺中地方法院", "臺灣彰化地方法院"]
+        default = ["臺灣南投地方法院", "臺灣南投地方法院埔里簡易庭", "臺灣臺中地方法院", "臺灣彰化地方法院", "草屯鎮公所調解委員會"]
         if os.path.exists(self._court_file):
             try:
                 with open(self._court_file, "r", encoding="utf-8") as f:
@@ -1415,28 +1416,28 @@ class ReportApp(tk.Tk):
         """將當前輸入的法院名稱存入法院清單"""
         name = self.f6_court_name.get().strip()
         if not name:
-            messagebox.showwarning("提示", "請先輸入法院名稱！")
+            messagebox.showwarning("提示", "請先輸入囑託機關名稱！")
             return
         if name not in self._courts:
             self._courts.append(name)
             self._save_courts()
             if hasattr(self, 'f6_court_combo'):
                 self.f6_court_combo['values'] = self._courts
-            messagebox.showinfo("已新增", f"已將「{name}」存入法院清單，後續可直接下拉選取！")
+            messagebox.showinfo("已新增", f"已將「{name}」存入囑託機關清單，後續可直接下拉選取！")
         else:
             messagebox.showinfo("已存在", f"「{name}」已在清單中，可直接下拉選取。")
 
     def show_court_manager(self):
         """管理法院清單視窗（支援新增與刪除）"""
         win = tk.Toplevel(self)
-        win.title("管理法院清單")
+        win.title("管理囑託機關清單")
         win.geometry("460x380")
         win.grab_set()
         win.resizable(True, True)
 
         top = tk.Frame(win, padx=12, pady=8, bg="#edf2f7", relief="groove", bd=1)
         top.pack(fill=tk.X, padx=12, pady=8)
-        tk.Label(top, text="新增法院：", bg="#edf2f7", font=("微軟正黑體", 9)).pack(side=tk.LEFT)
+        tk.Label(top, text="新增機關：", bg="#edf2f7", font=("微軟正黑體", 9)).pack(side=tk.LEFT)
         new_crt_var = tk.StringVar()
         ttk.Entry(top, textvariable=new_crt_var, width=22).pack(side=tk.LEFT, padx=4)
 
@@ -1461,7 +1462,7 @@ class ReportApp(tk.Tk):
         def del_crt():
             sel = lb.curselection()
             if not sel:
-                messagebox.showwarning("請選取", "請先點選要刪除的法院！", parent=win)
+                messagebox.showwarning("請選取", "請先點選要刪除的機關！", parent=win)
                 return
             cname = self._courts[sel[0]]
             if messagebox.askyesno("確認刪除", f"確定要刪除「{cname}」？", parent=win):
@@ -1477,7 +1478,7 @@ class ReportApp(tk.Tk):
 
         listbox_frame = tk.Frame(win, padx=12)
         listbox_frame.pack(fill=tk.BOTH, expand=True)
-        tk.Label(listbox_frame, text="已存法院清單（點選後可刪除）：", font=("微軟正黑體", 9)).pack(anchor="w")
+        tk.Label(listbox_frame, text="已存囑託機關清單（點選後可刪除）：", font=("微軟正黑體", 9)).pack(anchor="w")
         lb = tk.Listbox(listbox_frame, selectmode=tk.SINGLE, font=("微軟正黑體", 11), height=8)
         lb_sb = ttk.Scrollbar(listbox_frame, orient=tk.VERTICAL, command=lb.yview)
         lb.configure(yscrollcommand=lb_sb.set)
@@ -2951,19 +2952,36 @@ class ReportApp(tk.Tk):
         tk.Label(r_sign, text="💡 簽核欄（承辦員、檢查人員、課長）一律保留空白供實體蓋章，下方日期欄預設留白手填。", font=("微軟正黑體", 9), fg="#2980b9").pack(side=tk.LEFT)
 
     # =========================================================================
-    # 建立表單六：法院囑託事項表 (法官現場囑託事項紀錄表)
+    # 建立表單六：囑託事項表（法院／鎮公所調解委員會／自訂機關）
     # =========================================================================
     def create_form_template_6(self):
         f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
         self.form_frames.append(f)
 
-        # 1. 法院名稱與文號
-        sec1 = ttk.LabelFrame(f, text="【法院名稱與囑託文號】")
+        # 1. 囑託機關與文號（機關不寫死：法院／鎮公所調解委員會／自訂）
+        sec1 = ttk.LabelFrame(f, text="【囑託機關與囑託文號】")
         sec1.pack(fill=tk.X, pady=5)
+
+        r_agency = tk.Frame(sec1, padx=8, pady=4)
+        r_agency.pack(fill=tk.X)
+        tk.Label(r_agency, text="囑託機關：", font=("微軟正黑體", 10)).pack(side=tk.LEFT)
+        cb_agency = ttk.Combobox(r_agency, textvariable=self.f6_agency_type,
+                                 values=["法院", "鎮公所調解委員會", "自訂機關"], state="readonly", width=18)
+        cb_agency.pack(side=tk.LEFT, padx=5)
+        def _on_agency_type_change(ev=None):
+            t = self.f6_agency_type.get()
+            name = self.f6_court_name.get().strip()
+            if t == "鎮公所調解委員會" and ("法院" in name or not name):
+                self.f6_court_name.set("草屯鎮公所調解委員會")
+            elif t == "法院" and ("調解委員會" in name or not name):
+                self.f6_court_name.set("臺灣南投地方法院")
+            self.refresh_preview()
+        cb_agency.bind("<<ComboboxSelected>>", _on_agency_type_change)
+        tk.Label(r_agency, text="（選調解委員會或自訂時，下方機關名稱可直接改）", font=("微軟正黑體", 9), fg="#7f8c8d").pack(side=tk.LEFT)
 
         r_crt = tk.Frame(sec1, padx=8, pady=4)
         r_crt.pack(fill=tk.X)
-        tk.Label(r_crt, text="法院名稱：", font=("微軟正黑體", 10)).pack(side=tk.LEFT)
+        tk.Label(r_crt, text="機關名稱：", font=("微軟正黑體", 10)).pack(side=tk.LEFT)
         self.f6_court_combo = ttk.Combobox(r_crt, textvariable=self.f6_court_name, values=self._courts, width=28)
         self.f6_court_combo.pack(side=tk.LEFT, padx=5)
         self.f6_court_combo.bind("<<ComboboxSelected>>", lambda ev: self.refresh_preview())
@@ -3057,12 +3075,12 @@ class ReportApp(tk.Tk):
                   command=lambda: [self.f6_year.set(get_today_roc()[0]), self.f6_month.set(get_today_roc()[1]), self.f6_day.set(get_today_roc()[2]), self.f6_ampm.set("上午"), self.f6_hour.set("10"), self.f6_minute.set("00"), self.refresh_preview()]).pack(side=tk.LEFT, padx=8)
 
         # 4. 法官囑託事項
-        sec4 = ttk.LabelFrame(f, text="【法官囑託事項 (預設空白供現場手寫)】")
+        sec4 = ttk.LabelFrame(f, text="【囑託事項 (預設空白供現場手寫)】")
         sec4.pack(fill=tk.X, pady=5)
 
         r_inst_tip = tk.Frame(sec4, padx=8, pady=2)
         r_inst_tip.pack(fill=tk.X)
-        tk.Label(r_inst_tip, text="💡 預設列印空白方框供法官現場書寫記錄；若有事先囑託內容，可填寫於下方：", font=("微軟正黑體", 9), fg="#7f8c8d").pack(side=tk.LEFT)
+        tk.Label(r_inst_tip, text="💡 預設列印空白方框供現場書寫記錄；若有事先囑託內容，可填寫於下方：", font=("微軟正黑體", 9), fg="#7f8c8d").pack(side=tk.LEFT)
 
         r_inst_txt = tk.Frame(sec4, padx=8, pady=4)
         r_inst_txt.pack(fill=tk.X)
@@ -3077,7 +3095,7 @@ class ReportApp(tk.Tk):
         sec5.pack(fill=tk.X, pady=5)
         r_info = tk.Frame(sec5, padx=8, pady=4)
         r_info.pack(fill=tk.X)
-        tk.Label(r_info, text="💡 本表單以標準 A4 單頁滿頁規格產製，上半部保留大面積【說明略圖(點之記)】空白手繪區，\n　右下角已自動配置【法院人員 簽章】與【鑑定人 簽章】專用簽章欄。",
+        tk.Label(r_info, text="💡 本表單以標準 A4 單頁滿頁規格產製，上半部保留大面積【說明略圖(點之記)】空白手繪區，\n　右下角已自動配置【囑託機關人員 簽章】與【鑑定人 簽章】專用簽章欄（選法院時為法院人員）。",
                  font=("微軟正黑體", 9), fg="#2980b9", justify=tk.LEFT).pack(side=tk.LEFT)
 
     def _bind_tab_hover(self, btn, idx):
@@ -3267,7 +3285,7 @@ class ReportApp(tk.Tk):
             self.f5_applicant.set("")
             self.f5_note.set("")
         elif idx == 5:
-            # 法院囑託事項表
+            # 囑託事項表
             self.f6_rec_y.set(y)
             self.f6_rec_m.set(m)
             self.f6_rec_d.set(d)
@@ -3404,7 +3422,7 @@ class ReportApp(tk.Tk):
                 warn = f"⚠️ 收件年度 (民國 {cy} 年) 大於檢查年度 (民國 {dy} 年)，請確認是否合理！"
                 return True, "confirm_needed", warn
 
-        # 表單六：法院囑託事項表 (idx == 5)
+        # 表單六：囑託事項表 (idx == 5)
         elif idx == 5:
             ok, _, msg = check_date_tuple(self.f6_year.get(), self.f6_month.get(), self.f6_day.get(), "勘測日期")
             if not ok: return False, False, msg
@@ -3492,7 +3510,7 @@ class ReportApp(tk.Tk):
             self.f5_case_word.set("草建")  # 建物檢查表固定為草建
             if cno: self.f5_case_no.set(cno)
 
-        # 表單六：法院囑託事項表 (idx == 5)
+        # 表單六：囑託事項表 (idx == 5)
         elif idx == 5:
             if y: self.f6_year.set(y)
             if m: self.f6_month.set(m)
@@ -3810,6 +3828,7 @@ class ReportApp(tk.Tk):
             self.f5_bld_no.set("1172")
             self.f5_note.set("")
         elif idx == 5:
+            self.f6_agency_type.set("法院")
             self.f6_court_name.set("臺灣南投地方法院")
             self.f6_doc_no.set("投簡揚民易 115 投檢調 40 字\n第 1159004585 號")
             self.f6_county.set("南投縣")
@@ -4024,8 +4043,10 @@ class ReportApp(tk.Tk):
         }
 
     def get_data_f6(self):
-        """收集法院囑託事項表資料"""
+        """收集囑託事項表資料"""
         return {
+            'agency_type': self.f6_agency_type.get().strip() or "法院",
+            'agency_name': self.f6_court_name.get().strip() or "臺灣南投地方法院",
             'court_name': self.f6_court_name.get().strip() or "臺灣南投地方法院",
             'doc_no': self.f6_doc_no.get().strip(),
             'county': self.f6_county.get().strip() or "南投縣",
@@ -4228,6 +4249,7 @@ class ReportApp(tk.Tk):
                 "note": self.f5_note.get(),
             },
             "form6": {
+                "agency_type": self.f6_agency_type.get(),
                 "court_name": self.f6_court_name.get(),
                 "doc_no": self.f6_doc_no.get(),
                 "county": self.f6_county.get(),
@@ -4357,11 +4379,17 @@ class ReportApp(tk.Tk):
                         self.f6_court_combo['values'] = self._courts
                 sec = d.get('section', '').strip()
                 lno = d.get('land_no', '').strip()
-                loc_id = f"{sec}{lno}號" if (sec or lno) else "法官現場囑託"
-                default_name = f"法院囑託事項表_{loc_id}_{now_str}.docx"
+                loc_id = f"{sec}{lno}號" if (sec or lno) else "現場囑託"
+                agency_type = d.get('agency_type', '法院')
+                if agency_type == "鎮公所調解委員會":
+                    doc_title = "鎮公所調解委員會囑託事項表"
+                elif agency_type == "法院":
+                    doc_title = "法院囑託事項表"
+                else:
+                    doc_title = "囑託事項表"
+                default_name = f"{doc_title}_{loc_id}_{now_str}.docx"
                 file_path = os.path.join(OUTPUT_DIR, default_name)
                 doc_generator.generate_court_commission_doc(d, file_path)
-                doc_title = "法院囑託事項表"
 
             self.last_generated_file = file_path
             self.btn_open_file.config(state="normal")
