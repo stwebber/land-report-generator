@@ -20,6 +20,7 @@ import qrcode
 import doc_generator
 import mobile_ocr_service
 import updater
+from version import DISPLAY_VERSION
 
 if getattr(sys, 'frozen', False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -606,7 +607,7 @@ class ReportApp(tk.Tk):
 
         badge_lbl = tk.Label(
             title_container,
-            text="v2 離線穩定版",
+            text=f"{DISPLAY_VERSION} 離線穩定版",
             font=("微軟正黑體", 9, "bold"),
             fg="#38bdf8",
             bg="#1e1e2e",

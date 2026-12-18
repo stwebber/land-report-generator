@@ -49,7 +49,7 @@ def _classify_failure(output):
 def _do_update(base_dir):
     """實際執行更新，回傳 (狀態, 訊息)。狀態：latest / updated / error。"""
     if getattr(sys, "frozen", False):
-        return "error", "目前是打包好的執行檔版本，無法在程式內更新。\n請改用程式資料夾裡的「更新程式.bat」，或重新下載最新版。"
+        return _do_update_frozen()
     if not os.path.isdir(os.path.join(base_dir, ".git")):
         return "error", "這個程式資料夾不是用 git 下載的（例如 ZIP 解壓），無法自動更新。\n請改用 git clone 下載一份，之後就能在程式內更新。"
     if shutil.which("git") is None:
@@ -76,7 +76,10 @@ def _do_update(base_dir):
 
 
 def _restart(base_dir):
-    """關掉目前程式，再重新開啟 app.py。"""
+    """關掉目前程式，再重新開啟（打包版開新 exe，原始碼版開 app.py）。"""
+    if getattr(sys, "frozen", False):
+        subprocess.Popen([os.path.abspath(sys.executable)], cwd=base_dir)
+        return
     app_py = os.path.join(base_dir, "app.py")
     python = sys.executable
     # 用 pythonw 避免多跳一個黑色視窗（若存在）
@@ -129,3 +132,90 @@ def check_for_updates(parent, base_dir, on_restart=None):
         parent.after(0, show_result)
 
     threading.Thread(target=worker, daemon=True).start()
+
+
+# ---------------- 打包版（.exe）更新：GitHub Releases ----------------
+import json
+import re
+import urllib.error
+import urllib.request
+
+_RELEASES_API = "https://api.github.com/repos/stwebber/land-report-generator/releases/latest"
+_ASSET_NAME = "land-report-generator.exe"
+
+
+def _parse_release_tag(tag):
+    """tag 格式 v2.0.0-build123，回傳 ((2,0,0), 123)，解析失敗回 None。"""
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)(?:-build(\d+))?", tag or "")
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))), int(m.group(4) or 0)
+
+
+def _current_version():
+    try:
+        from version import APP_VERSION, BUILD_NUMBER
+        parts = tuple(int(x) for x in APP_VERSION.split("."))
+        return parts, int(BUILD_NUMBER)
+    except Exception:
+        return (0, 0, 0), 0
+
+
+def _do_update_frozen():
+    """打包版：查 Releases 最新版，下載新 exe 並替換目前檔案。"""
+    req = urllib.request.Request(_RELEASES_API, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "land-report-generator-updater",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            release = json.load(resp)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404):
+            return "error", ("找不到可下載的新版（GitHub 回應 %d）。\n"
+                             "目前專案是私人專案，沒有 GitHub 帳號權限就無法下載更新檔。\n"
+                             "請聯絡管理者取得新版 .exe，或請管理者把下載方式改為公開。" % e.code)
+        return "error", f"檢查更新失敗（GitHub 回應 {e.code}），請稍後再試。"
+    except Exception:
+        return "error", "連不上 GitHub，請確認網路正常後再試一次。"
+
+    latest = _parse_release_tag(release.get("tag_name", ""))
+    if latest is None:
+        return "error", "最新版版本資訊格式不正確，請聯絡管理者。"
+    if latest <= _current_version():
+        return "latest", "已經是最新版，不用更新。"
+
+    asset = next((a for a in release.get("assets", []) if a.get("name") == _ASSET_NAME), None)
+    if not asset:
+        return "error", "最新版沒有附上 .exe 更新檔，請聯絡管理者。"
+
+    exe_path = os.path.abspath(sys.executable)
+    new_path = exe_path + ".new"
+    old_path = exe_path + ".old"
+    try:
+        req = urllib.request.Request(asset["browser_download_url"],
+                                     headers={"User-Agent": "land-report-generator-updater"})
+        with urllib.request.urlopen(req, timeout=300) as resp, open(new_path, "wb") as f:
+            shutil.copyfileobj(resp, f, length=1024 * 256)
+        if os.path.getsize(new_path) < 1024 * 1024:
+            raise IOError("下載的檔案太小，可能下載不完整")
+        # Windows 允許把執行中的 exe 改名，再把新版放到原位置
+        if os.path.exists(old_path):
+            os.remove(old_path)
+        os.replace(exe_path, old_path)
+        try:
+            os.replace(new_path, exe_path)
+        except Exception:
+            os.replace(old_path, exe_path)  # 還原舊版
+            raise
+    except urllib.error.HTTPError as e:
+        return "error", (f"下載新版失敗（GitHub 回應 {e.code}）。\n"
+                         "私人專案需要 GitHub 權限才能下載，請聯絡管理者取得新版 .exe。")
+    except Exception as e:
+        try:
+            if os.path.exists(new_path):
+                os.remove(new_path)
+        except Exception:
+            pass
+        return "error", f"下載或替換新版失敗：{e}\n舊版未受影響，可繼續使用。"
+    return "updated", "新版已下載完成！\n要立即重新啟動套用新版嗎？（目前填寫的內容會先自動存檔）"

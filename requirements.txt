@@ -1,0 +1,5 @@
+Pillow
+qrcode
+python-docx
+Flask
+rapidocr-onnxruntime
