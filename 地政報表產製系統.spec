@@ -1,5 +1,6 @@
-﻿# -*- mode: python ; coding: utf-8 -*-
+# -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files
+import os
 
 extra_datas = collect_data_files('rapidocr_onnxruntime')
 
@@ -9,8 +10,7 @@ a = Analysis(
     binaries=[],
     datas=[
         ('templates', 'templates'),
-        ('cloudflared.exe', '.'),
-    ] + extra_datas,
+    ] + ([('cloudflared.exe', '.')] if os.path.exists('cloudflared.exe') else []) + extra_datas,
     hiddenimports=['rapidocr_onnxruntime', 'flask', 'qrcode', 'PIL'],
     hookspath=[],
     hooksconfig={},
