@@ -222,15 +222,28 @@ class _PaperPreview:
             else:
                 self.text(x + w / 2, cy, line, fit_size, bold, anchor="center")
 
-    def table(self, x, y, rows):
-        """rows: [(列高, [(欄寬, 文字, 選項 dict), ...]), ...]，回傳表格底部 y。"""
+    def table(self, x, y, rows, fill_to=None):
+        """rows: [(列高, [(欄寬, 文字, 選項 dict), ...]), ...]，回傳表格底部 y。
+
+        選項可帶 rowspan（垂直合併，照範本 vMerge 繪製，後續列以
+        {"skip": True} 佔位）與 skip。fill_to 給定時，列高依原比例
+        等比放大使表格底部落在 fill_to，撐滿 A4 紙面不擠在上半部。
+        """
+        heights = [float(h) for h, _ in rows]
+        if fill_to and sum(heights) > 0:
+            factor = (fill_to - y) / sum(heights)
+            heights = [h * factor for h in heights]
         cy = y
-        for row_h, cells in rows:
+        for i, (_row_h, cells) in enumerate(rows):
             cx = x
             for cell_w, value, opts in cells:
-                self.cell(cx, cy, cell_w, row_h, value, **opts)
+                opts = dict(opts)
+                rowspan = int(opts.pop("rowspan", 1))
+                if not opts.pop("skip", False):
+                    self.cell(cx, cy, cell_w, sum(heights[i:i + rowspan]),
+                              value, **opts)
                 cx += cell_w
-            cy += row_h
+            cy += heights[i]
         return cy
 
     def paragraph(self, x, y, w, value, size=15, bold=False):
@@ -4476,40 +4489,63 @@ class ReportApp(ctk.CTk):
         mileage = d.get('mileage', '').strip()
         mileage_text = f"{mileage} 公里" if mileage and not mileage.endswith("公里") else mileage
 
-        L = {"align": "center", "size": 13}
-        V = {"align": "center", "size": 13}
+        # 欄寬／列高／垂直合併照範本 4_派車單_空白範本.docx 實際結構：
+        # grid 14 欄（33,61,21,33,115,14,2,23,58,26,9,39,6,87 pt）等比縮放至 682，
+        # 列高照 doc_generator row_heights_dxa（60,112,41x3,31x4,32,32,34,32,35x4,66 pt），
+        # fill_to 等比放大撐滿紙面。申請人／課長簽核／共同用車人員／經辦員／
+        # 行車記錄在範本皆為垂直合併（vMerge），只畫一次、標籤直式排列。
+        L = {"align": "center", "size": 14}
+        V = {"align": "center", "size": 14}
+        SK = {"skip": True}
         rows = [
-            (54, [(682, f"{title}派車單", {"align": "center", "size": 19, "bold": True})]),
-            (92, [(110, "單位課長", L), (231, "", V), (110, "主任核示", L), (231, "", V)]),
+            (60, [(682, f"{title}派車單", {"align": "center", "size": 18, "bold": True})]),
+            (112, [(43, "單\n位\n課\n長", L), (298, "", V),
+                   (50, "主\n任\n核\n示", L), (291, "", V)]),
         ]
-        for label, value in (("單位", section), ("職稱", job_title), ("姓名", applicant)):
-            rows.append((42, [(90, "申請人", L), (80, label, L), (150, value, V),
-                              (90, tc3_label, L), (91, "", V), (90, "第二課長", L), (91, "", V)]))
+        for j, (label, value) in enumerate((("單　位", section), ("職　稱", job_title),
+                                            ("姓　名", applicant))):
+            if j == 0:
+                rows.append((41, [(43, "申\n請\n人", dict(L, rowspan=3)), (106, label, L),
+                                  (192, value, V),
+                                  (50, "\n".join(tc3_label), dict(L, rowspan=3)),
+                                  (120, "", dict(V, rowspan=3)),
+                                  (50, "第\n二\n課\n長", dict(L, rowspan=3)),
+                                  (121, "", dict(V, rowspan=3))]))
+            else:
+                rows.append((41, [(43, None, SK), (106, label, L), (192, value, V),
+                                  (50, None, SK), (120, None, SK),
+                                  (50, None, SK), (121, None, SK)]))
         for i in range(4):
             p1 = passengers[i * 2] if i * 2 < len(passengers) else ""
             p2 = passengers[i * 2 + 1] if i * 2 + 1 < len(passengers) else ""
-            rows.append((36, [(110, "共同用車人員", L), (185, p1, V), (186, p2, V),
-                              (100, "經辦員", L), (101, "", V)]))
+            if i == 0:
+                rows.append((31, [(43, "共\n同\n用\n車\n人\n員", dict(L, rowspan=4)),
+                                  (149, p1, V), (149, p2, V),
+                                  (50, "經\n辦\n員", dict(L, rowspan=4)),
+                                  (291, "", dict(V, rowspan=4))]))
+            else:
+                rows.append((31, [(43, None, SK), (149, p1, V), (149, p2, V),
+                                  (50, None, SK), (291, None, SK)]))
         rows += [
-            (40, [(110, "用車日期", L), (572, time_text, {"align": "center", "size": 12})]),
-            (40, [(110, "地點", L), (572, d.get('location', '').strip(), V)]),
-            (46, [(110, "事由", L), (572, d.get('purpose', '').strip(),
-                  {"align": "left", "size": 12.5})]),
-            (42, [(110, "司機姓名", L), (231, driver, V), (110, "駕 照 號 碼", L),
-                  (231, license_no, V)]),
-            (44, [(90, "行車記錄", L), (110, "出發行經地點", L),
-                  (241, d.get('depart_route', '').strip(), V), (90, "里 程 表", L),
-                  (151, d.get('start_mileage', '').strip(), V)]),
-            (44, [(90, "行車記錄", L), (110, "返回行經地點", L),
-                  (241, d.get('return_route', '').strip(), V), (90, "里 程 表", L),
-                  (151, d.get('end_mileage', '').strip(), V)]),
-            (44, [(90, "行車記錄", L), (110, "行駛公里數", L), (482, mileage_text, V)]),
-            (44, [(90, "行車記錄", L), (110, "核發加油單", L), (241, liter_text, V),
-                  (110, "領用人簽章", L), (131, "", V)]),
-            (66, [(110, "備註", L), (572, d.get('note', '').strip(),
-                  {"align": "left", "size": 12, "valign": "top"})]),
+            (32, [(122, "用車日期", L), (560, time_text, {"align": "center", "size": 13})]),
+            (32, [(122, "地　　點", L), (560, d.get('location', '').strip(), V)]),
+            (34, [(122, "事　　由", L), (560, d.get('purpose', '').strip(),
+                  {"align": "left", "size": 13})]),
+            (32, [(122, "司機姓名", L), (239, driver, V), (150, "駕 照 號 碼", L),
+                  (171, license_no, V)]),
+            (35, [(43, "行\n車\n記\n錄", dict(L, rowspan=4)), (149, "出發行經地點", L),
+                  (274, d.get('depart_route', '').strip(), V), (103, "里 程 表", L),
+                  (113, d.get('start_mileage', '').strip(), V)]),
+            (35, [(43, None, SK), (149, "返回行經地點", L),
+                  (274, d.get('return_route', '').strip(), V), (103, "里 程 表", L),
+                  (113, d.get('end_mileage', '').strip(), V)]),
+            (35, [(43, None, SK), (149, "行駛公里數", L), (490, mileage_text, V)]),
+            (35, [(43, None, SK), (149, "核發加油單", L), (167, liter_text, V),
+                  (141, "領用人簽章", L), (182, "", V)]),
+            (66, [(43, "備註", L), (639, d.get('note', '').strip(),
+                  {"align": "left", "size": 13, "valign": "top"})]),
         ]
-        p.table(56, 44, rows)
+        p.table(56, 40, rows, fill_to=1083)
 
     # ---------- 地政規費退還申請書（17 列，與 Word 相同列高比例） ----------
     def _preview_fee_refund(self, p, d):
@@ -4621,7 +4657,7 @@ class ReportApp(ctk.CTk):
                  + [(2, "", C)]),
             (84, [(136, "", C)] * 5 + [(2, "", C)]),
         ]
-        p.table(56, 40, rows)
+        p.table(56, 40, rows, fill_to=1083)
 
     # ---------- 溢繳地政規費退還簽辦單（10 列＋附註） ----------
     def _preview_yi_refund(self, p, d):
@@ -4712,12 +4748,12 @@ class ReportApp(ctk.CTk):
             (112, [(224, "", Lf), (152, t9_notify, {"align": "center", "size": 10.5, "valign": "top"}),
                    (150, "", Lf), (156, "", Lf)]),
         ]
-        y = p.table(56, 40, rows)
+        y = p.table(56, 40, rows, fill_to=955)
         notes = ["註1：本簽辦單應以收文方式辦理。",
                  "註2：申領退還地政規費，申請人（或代理人）應檢具自行收納款項統一收據第一聯正本辦理，如因收據遺失並檢具切結書或於備註欄切結。",
                  "正本：本所收費員    副本：本所承辦員"]
         for i, note in enumerate(notes):
-            p.text(56, y + 22 + i * 26, note, 11, anchor="nw", wrap=682, justify="left")
+            p.text(56, y + 20 + (0, 27, 80)[i], note, 11, anchor="nw", wrap=682, justify="left")
 
     # ---------- 改期複丈簽呈（公文版面：右上案類別框＋標題＋內文） ----------
     def _preview_reschedule(self, p, d):
@@ -4826,7 +4862,7 @@ class ReportApp(ctk.CTk):
                    (222, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
                    (200, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"})]),
         ]
-        p.table(76, 128, rows)
+        p.table(76, 128, rows, fill_to=1083)
 
     # ---------- 囑託事項表（7 列，機關不寫死） ----------
     def _preview_commission(self, p, d):
@@ -4871,7 +4907,7 @@ class ReportApp(ctk.CTk):
             (84, [(642, f"{lb['sig_label'].replace('  ', ' ')}　　　　簽章\n鑑 測 人 員　　　　簽章",
                    {"align": "right", "size": 13, "valign": "bottom"})]),
         ]
-        p.table(76, 52, rows)
+        p.table(76, 52, rows, fill_to=1083)
 
     def generate_report(self):
         """產製 Word 報表"""
