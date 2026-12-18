@@ -3,3 +3,4 @@ qrcode
 python-docx
 Flask
 rapidocr-onnxruntime
+customtkinter>=5.2.2

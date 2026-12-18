@@ -13,6 +13,20 @@ import datetime
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+from tkinter import font as tkfont
+
+try:
+    import customtkinter as ctk
+except ImportError:  # 缺套件時給清楚提示，不要閃退看不懂
+    _root = tk.Tk()
+    _root.withdraw()
+    messagebox.showerror(
+        "缺少套件",
+        "缺少 customtkinter 套件，無法開啟現代化介面。\n"
+        "請關閉後重新雙擊 start.bat（會自動安裝），\n"
+        "或手動執行：pip install customtkinter",
+    )
+    raise SystemExit(1)
 import json
 import re
 from PIL import Image, ImageTk
@@ -29,6 +43,58 @@ else:
 
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 CONFIG_FILE = os.path.join(BASE_DIR, "app_config.json")
+SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")  # 外觀設定（與出納表單程式相同格式）
+
+# ---- 外觀設定（比照出納憑證黏存單程式：深色/淺色、主色、字體大小，存 settings.json）----
+FONT_NAME = "Microsoft JhengHei"  # 微軟正黑體
+ACCENTS = {
+    "藍色": ("#2563eb", "#1d4ed8"),
+    "綠色": ("#059669", "#047857"),
+    "紫色": ("#7c3aed", "#6d28d9"),
+    "橘色": ("#ea580c", "#c2410c"),
+    "灰色": ("#475569", "#334155"),
+}
+MODES = {"淺色": "light", "深色": "dark", "跟隨系統": "system"}
+FONT_SCALES = {"小": 0.9, "標準": 1.0, "大": 1.18}
+DEFAULT_APPEARANCE = {"mode": "淺色", "accent": "藍色", "font_size": "標準"}
+# 淺色比照出納程式（灰底白卡），深色沿用原本黑曜石配色
+PALETTES = {
+    "light": {"app_bg": "#e8eaed", "surface": "#ffffff", "surface2": "#f2f3f5",
+              "section": "#f7f8fa", "border": "#d7dce3", "text": "#1f2937",
+              "muted": "#5b6472", "muted2": "#8a93a3", "hover": "#e8ecf1",
+              "entry_bg": "#ffffff", "preview_bg": "#ffffff"},
+    "dark": {"app_bg": "#11111b", "surface": "#1e1e2e", "surface2": "#181825",
+             "section": "#24273a", "border": "#363a4f", "text": "#cad3f5",
+             "muted": "#a6adc8", "muted2": "#6c7086", "hover": "#313244",
+             "entry_bg": "#181825", "preview_bg": "#11111b"},
+}
+
+
+def load_settings():
+    """載入 settings.json（外觀設定），格式與出納表單程式相同。"""
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    appearance = dict(DEFAULT_APPEARANCE)
+    appearance.update(data.get("appearance") or {})
+    if appearance["mode"] not in MODES:
+        appearance["mode"] = DEFAULT_APPEARANCE["mode"]
+    if appearance["accent"] not in ACCENTS:
+        appearance["accent"] = DEFAULT_APPEARANCE["accent"]
+    if appearance["font_size"] not in FONT_SCALES:
+        appearance["font_size"] = DEFAULT_APPEARANCE["font_size"]
+    data["appearance"] = appearance
+    return data
+
+
+def save_settings(settings):
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(settings, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 def load_app_config():
@@ -61,46 +127,142 @@ def get_today_roc():
     roc_year = today.year - 1911
     return str(roc_year), f"{today.month:02d}", f"{today.day:02d}"
 
-class ReportApp(tk.Tk):
+class ReportApp(ctk.CTk):
     def __init__(self):
+        self.settings = load_settings()
+        appearance = self.settings["appearance"]
+        ctk.set_appearance_mode(MODES[appearance["mode"]])
+        ctk.set_default_color_theme("blue")
         super().__init__()
+        self._resolve_palette()
         self.title("🏛️ 地政公文報表產製系統 - 草屯地政事務所")
         self.geometry("1420x880")
         self.minsize(1100, 750)
-        self.configure(bg="#181825")
+        self.configure(fg_color=self.P["app_bg"])
 
-        # 啟用 Windows 10/11 原生深色標題列 (DWM Dark Titlebar)
-        self._apply_dark_titlebar(self)
+        if self._is_dark():
+            # 啟用 Windows 10/11 原生深色標題列 (DWM Dark Titlebar)
+            self._apply_dark_titlebar(self)
 
-        # 全局預設深色黑曜石調色盤
-        self.option_add("*Background", "#24273a")
-        self.option_add("*Foreground", "#cad3f5")
-        self.option_add("*selectBackground", "#3b82f6")
-        self.option_add("*selectForeground", "#ffffff")
-        self.option_add("*insertBackground", "#60a5fa")
-        self.option_add("*activeBackground", "#2e3148")
-        self.option_add("*activeForeground", "#ffffff")
-        self.option_add("*highlightBackground", "#24273a")
-        self.option_add("*highlightColor", "#3b82f6")
-        self.option_add("*TCombobox*Listbox.background", "#1e1e2e")
-        self.option_add("*TCombobox*Listbox.foreground", "#cad3f5")
-        self.option_add("*TCombobox*Listbox.selectBackground", "#3b82f6")
-        self.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
-
+        self._apply_option_defaults()
         self.style = ttk.Style()
         try:
             self.style.theme_use('clam')
         except Exception:
             pass
-        self._configure_dark_styles()
+        self._configure_styles()
 
         self.last_generated_file = None
         self._save_timer = None
         self.app_config = load_app_config()
         self.init_variables()
         self.create_widgets()
+        self._apply_font_scale()
         self.refresh_preview()
         self.protocol("WM_DELETE_WINDOW", self.on_closing)
+
+    # ---------- 外觀（比照出納表單程式）----------
+    @property
+    def accent(self):
+        return ACCENTS[self.settings["appearance"]["accent"]]
+
+    def _is_dark(self):
+        return ctk.get_appearance_mode() == "Dark"
+
+    def _resolve_palette(self):
+        self.P = PALETTES["dark" if self._is_dark() else "light"]
+
+    def _font(self, size, bold=False):
+        scale = FONT_SCALES[self.settings["appearance"]["font_size"]]
+        return ctk.CTkFont(family=FONT_NAME, size=max(10, round(size * scale)),
+                           weight="bold" if bold else "normal")
+
+    def _apply_option_defaults(self):
+        """tk 元件預設色跟著目前調色盤（表單內大量 tk.Label/Frame 靠這個）。"""
+        self.option_add("*Background", self.P["section"])
+        self.option_add("*Foreground", self.P["text"])
+        self.option_add("*selectBackground", self.accent[0])
+        self.option_add("*selectForeground", "#ffffff")
+        self.option_add("*insertBackground", self.accent[0])
+        self.option_add("*activeBackground", self.P["hover"])
+        self.option_add("*activeForeground", self.P["text"])
+        self.option_add("*highlightBackground", self.P["section"])
+        self.option_add("*highlightColor", self.accent[0])
+        self.option_add("*TCombobox*Listbox.background", self.P["surface"])
+        self.option_add("*TCombobox*Listbox.foreground", self.P["text"])
+        self.option_add("*TCombobox*Listbox.selectBackground", self.accent[0])
+        self.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+
+    def _apply_appearance(self):
+        ctk.set_appearance_mode(MODES[self.settings["appearance"]["mode"]])
+        save_settings(self.settings)
+        self._resolve_palette()
+        self.configure(fg_color=self.P["app_bg"])
+        self._apply_option_defaults()
+        self._configure_styles()
+        # 重建畫面套用主色/深淺色/字體大小，欄位內容（變數）保留
+        for child in self.winfo_children():
+            child.destroy()
+        self.create_widgets()
+        self._apply_font_scale()
+        self.refresh_preview()
+
+    def _open_appearance_dialog(self):
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("外觀設定")
+        dialog.geometry("360x330")
+        dialog.transient(self)
+        dialog.grab_set()
+        appearance = self.settings["appearance"]
+
+        ctk.CTkLabel(dialog, text="外觀設定", font=self._font(16, bold=True)).pack(
+            anchor="w", padx=20, pady=(18, 4))
+        ctk.CTkLabel(dialog, text="選了立即套用，下次開啟自動記住。",
+                     font=self._font(11), text_color=("gray40", "gray65")).pack(
+            anchor="w", padx=20, pady=(0, 12))
+
+        def section(label, options, key):
+            ctk.CTkLabel(dialog, text=label, font=self._font(12, bold=True)).pack(
+                anchor="w", padx=20, pady=(8, 4))
+            seg = ctk.CTkSegmentedButton(
+                dialog, values=options, font=self._font(12),
+                selected_color=self.accent[0], selected_hover_color=self.accent[1],
+                command=lambda value, k=key: self._set_appearance(k, value))
+            seg.set(appearance[key])
+            seg.pack(anchor="w", padx=20)
+
+        section("主題", list(MODES), "mode")
+        section("主色", list(ACCENTS), "accent")
+        section("字體大小", list(FONT_SCALES), "font_size")
+        ctk.CTkButton(dialog, text="完成", font=self._font(12), width=100,
+                      fg_color=self.accent[0], hover_color=self.accent[1],
+                      command=dialog.destroy).pack(anchor="e", padx=20, pady=18)
+
+    def _set_appearance(self, key, value):
+        self.settings["appearance"][key] = value
+        self._apply_appearance()  # 重建畫面會關閉設定視窗，重新開啟讓使用者繼續調整
+        self._open_appearance_dialog()
+
+    def _apply_font_scale(self):
+        """字體大小設定套用到表單內 tk 元件（CTk 元件已用 _font 縮放，不重複）。"""
+        scale = FONT_SCALES[self.settings["appearance"]["font_size"]]
+        if scale == 1.0:
+            return
+
+        def walk(widget):
+            for child in widget.winfo_children():
+                if type(child).__module__ != "customtkinter":
+                    try:
+                        f = tkfont.Font(font=child.cget("font"))
+                        size = abs(f.cget("size"))
+                        if size:
+                            child.configure(font=(f.cget("family"),
+                                                  max(8, round(size * scale)),
+                                                  f.cget("weight")))
+                    except Exception:
+                        pass
+                walk(child)
+        walk(self)
 
     @staticmethod
     def _apply_dark_titlebar(win):
@@ -118,56 +280,72 @@ class ReportApp(tk.Tk):
         except Exception:
             pass
 
-    def _configure_dark_styles(self):
-        """設定 ttk 深色黑曜石外觀樣式"""
+    def _configure_styles(self):
+        """設定 ttk 外觀樣式（跟著目前深色/淺色調色盤與主色）。"""
         s = self.style
+        scale = FONT_SCALES[self.settings["appearance"]["font_size"]]
+        fs = max(9, round(10 * scale))
         # TFrame
-        s.configure("TFrame", background="#1e1e2e")
-        s.configure("Card.TFrame", background="#24273a")
+        s.configure("TFrame", background=self.P["surface"])
+        s.configure("Card.TFrame", background=self.P["section"])
 
         # TLabel
-        s.configure("TLabel", background="#24273a", foreground="#cad3f5", font=("微軟正黑體", 10))
-        s.configure("Header.TLabel", background="#1e1e2e", foreground="#f4f6fc", font=("微軟正黑體", 11, "bold"))
-        s.configure("Section.TLabel", background="#24273a", foreground="#38bdf8", font=("微軟正黑體", 10, "bold"))
+        s.configure("TLabel", background=self.P["section"], foreground=self.P["text"],
+                    font=("微軟正黑體", fs))
+        s.configure("Header.TLabel", background=self.P["surface"], foreground=self.P["text"],
+                    font=("微軟正黑體", fs + 1, "bold"))
+        s.configure("Section.TLabel", background=self.P["section"], foreground=self.accent[0],
+                    font=("微軟正黑體", fs, "bold"))
 
-        # TLabelframe
-        s.configure("TLabelframe", background="#24273a", bordercolor="#363a4f", darkcolor="#363a4f", lightcolor="#363a4f")
-        s.configure("TLabelframe.Label", background="#24273a", foreground="#38bdf8", font=("微軟正黑體", 10, "bold"))
+        # TLabelframe（表單分區卡片）
+        s.configure("TLabelframe", background=self.P["section"], bordercolor=self.P["border"],
+                    darkcolor=self.P["border"], lightcolor=self.P["border"])
+        s.configure("TLabelframe.Label", background=self.P["section"], foreground=self.accent[0],
+                    font=("微軟正黑體", fs, "bold"))
 
         # TEntry
-        s.configure("TEntry", fieldbackground="#181825", foreground="#cad3f5", insertcolor="#60a5fa",
-                    bordercolor="#363a4f", lightcolor="#363a4f", darkcolor="#363a4f")
+        s.configure("TEntry", fieldbackground=self.P["entry_bg"], foreground=self.P["text"],
+                    insertcolor=self.accent[0], bordercolor=self.P["border"],
+                    lightcolor=self.P["border"], darkcolor=self.P["border"],
+                    font=("微軟正黑體", fs))
         s.map("TEntry",
-              fieldbackground=[("disabled", "#24273a"), ("readonly", "#181825")],
-              foreground=[("disabled", "#6c7086")])
+              fieldbackground=[("disabled", self.P["section"]), ("readonly", self.P["entry_bg"])],
+              foreground=[("disabled", self.P["muted2"])])
 
         # TCombobox
-        s.configure("TCombobox", fieldbackground="#181825", background="#24273a", foreground="#cad3f5",
-                    selectbackground="#3b82f6", selectforeground="#ffffff", arrowcolor="#cad3f5",
-                    bordercolor="#363a4f", darkcolor="#363a4f", lightcolor="#363a4f")
+        s.configure("TCombobox", fieldbackground=self.P["entry_bg"], background=self.P["section"],
+                    foreground=self.P["text"], selectbackground=self.accent[0],
+                    selectforeground="#ffffff", arrowcolor=self.P["text"],
+                    bordercolor=self.P["border"], darkcolor=self.P["border"],
+                    lightcolor=self.P["border"], font=("微軟正黑體", fs))
         s.map("TCombobox",
-              fieldbackground=[("readonly", "#181825"), ("disabled", "#24273a")],
-              foreground=[("readonly", "#cad3f5"), ("disabled", "#6c7086")])
+              fieldbackground=[("readonly", self.P["entry_bg"]), ("disabled", self.P["section"])],
+              foreground=[("readonly", self.P["text"]), ("disabled", self.P["muted2"])])
 
         # TCheckbutton & TRadiobutton
-        s.configure("TCheckbutton", background="#24273a", foreground="#cad3f5", font=("微軟正黑體", 10), focuscolor="")
+        s.configure("TCheckbutton", background=self.P["section"], foreground=self.P["text"],
+                    font=("微軟正黑體", fs), focuscolor="")
         s.map("TCheckbutton",
-              background=[("active", "#24273a")],
-              foreground=[("active", "#ffffff")])
-        s.configure("TRadiobutton", background="#24273a", foreground="#cad3f5", font=("微軟正黑體", 10), focuscolor="")
+              background=[("active", self.P["section"])],
+              foreground=[("active", self.P["text"])])
+        s.configure("TRadiobutton", background=self.P["section"], foreground=self.P["text"],
+                    font=("微軟正黑體", fs), focuscolor="")
         s.map("TRadiobutton",
-              background=[("active", "#24273a")],
-              foreground=[("active", "#ffffff")])
+              background=[("active", self.P["section"])],
+              foreground=[("active", self.P["text"])])
 
         # TNotebook
-        s.configure("TNotebook", background="#1e1e2e", bordercolor="#363a4f")
-        s.configure("TNotebook.Tab", background="#24273a", foreground="#939ab7", padding=[12, 6], font=("微軟正黑體", 10))
+        s.configure("TNotebook", background=self.P["surface"], bordercolor=self.P["border"])
+        s.configure("TNotebook.Tab", background=self.P["section"], foreground=self.P["muted"],
+                    padding=[12, 6], font=("微軟正黑體", fs))
         s.map("TNotebook.Tab",
-              background=[("selected", "#3b82f6")],
+              background=[("selected", self.accent[0])],
               foreground=[("selected", "#ffffff")])
 
         # Vertical.TScrollbar
-        s.configure("Vertical.TScrollbar", background="#2a2d42", troughcolor="#181825", bordercolor="#181825", arrowcolor="#cad3f5")
+        s.configure("Vertical.TScrollbar", background=self.P["section"],
+                    troughcolor=self.P["surface2"], bordercolor=self.P["surface2"],
+                    arrowcolor=self.P["text"])
 
     def init_variables(self):
         """初始化表單綁定變數（支援讀取前次輸入記憶）"""
@@ -588,122 +766,36 @@ class ReportApp(tk.Tk):
         self.f1_desc_text.set(desc)
 
     def create_widgets(self):
-        """建立現代化頁籤儀表板 (方案 B - 深色黑曜石風格)"""
-        # 1. 頂部主標題與工具列
-        header_bar = tk.Frame(self, bg="#181825", height=54, padx=16, pady=8)
+        """建立現代化畫面（比照出納表單程式：主色標題列＋圓角卡片）。"""
+        accent, accent_hover = self.accent
+
+        # 1. 頂部主色標題列（白字標題＋白色圓角工具鈕，比照出納程式）
+        header_bar = ctk.CTkFrame(self, corner_radius=0, fg_color=accent)
         header_bar.pack(side=tk.TOP, fill=tk.X)
+        ctk.CTkLabel(header_bar, text="🏛️ 地政公文報表產製系統",
+                     font=self._font(19, bold=True), text_color="white").pack(
+            side=tk.LEFT, padx=(20, 8), pady=12)
+        ctk.CTkLabel(header_bar, text=f"{DISPLAY_VERSION} 離線穩定版",
+                     font=self._font(11), text_color="#dbeafe").pack(
+            side=tk.LEFT, pady=(16, 12))
 
-        title_container = tk.Frame(header_bar, bg="#181825")
-        title_container.pack(side=tk.LEFT, fill=tk.Y)
-        
-        title_lbl = tk.Label(
-            title_container, 
-            text="🏛️ 地政公文報表產製系統", 
-            font=("微軟正黑體", 15, "bold"), 
-            fg="#f4f6fc", 
-            bg="#181825"
-        )
-        title_lbl.pack(side=tk.LEFT)
+        tools = [
+            ("🎨 外觀設定", self._open_appearance_dialog),
+            ("🔄 檢查更新", self.check_for_updates),
+            ("🧹 清空本表", self.clear_current_form),
+            ("📝 帶入範例資料", lambda: self.load_sample_data(self.current_template_idx.get())),
+            ("📅 帶入今日日期", self.apply_today_date),
+            ("📱 手機拍照辨識", self.open_mobile_ocr_window),
+        ]
+        for text, cmd in tools:
+            ctk.CTkButton(header_bar, text=text, font=self._font(12), height=34,
+                          corner_radius=10, fg_color="white", text_color=accent,
+                          hover_color="#e2e8f0", command=cmd).pack(
+                side=tk.RIGHT, padx=(0, 8), pady=10)
 
-        badge_lbl = tk.Label(
-            title_container,
-            text=f"{DISPLAY_VERSION} 離線穩定版",
-            font=("微軟正黑體", 9, "bold"),
-            fg="#38bdf8",
-            bg="#1e1e2e",
-            padx=8,
-            pady=2,
-            relief="flat"
-        )
-        badge_lbl.pack(side=tk.LEFT, padx=(10, 0))
-
-        # 頂部快捷工具按鈕群
-        tools_frame = tk.Frame(header_bar, bg="#181825")
-        tools_frame.pack(side=tk.RIGHT, fill=tk.Y)
-
-        btn_ocr = tk.Button(
-            tools_frame,
-            text="📱 手機拍照辨識帶入",
-            font=("微軟正黑體", 10, "bold"),
-            bg="#7c3aed",
-            fg="#ffffff",
-            activebackground="#6d28d9",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=12,
-            pady=4,
-            cursor="hand2",
-            command=self.open_mobile_ocr_window
-        )
-        btn_ocr.pack(side=tk.LEFT, padx=4)
-
-        btn_today = tk.Button(
-            tools_frame,
-            text="📅 帶入今日民國日期",
-            font=("微軟正黑體", 10),
-            bg="#0284c7",
-            fg="#ffffff",
-            activebackground="#0369a1",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=self.apply_today_date
-        )
-        btn_today.pack(side=tk.LEFT, padx=4)
-
-        btn_sample = tk.Button(
-            tools_frame,
-            text="📝 帶入範例資料",
-            font=("微軟正黑體", 10),
-            bg="#059669",
-            fg="#ffffff",
-            activebackground="#047857",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: self.load_sample_data(self.current_template_idx.get())
-        )
-        btn_sample.pack(side=tk.LEFT, padx=4)
-
-        btn_clear = tk.Button(
-            tools_frame,
-            text="🧹 清空本表",
-            font=("微軟正黑體", 10),
-            bg="#475569",
-            fg="#f1f5f9",
-            activebackground="#dc2626",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=self.clear_current_form
-        )
-        btn_clear.pack(side=tk.LEFT, padx=4)
-
-        btn_update = tk.Button(
-            tools_frame,
-            text="🔄 檢查更新",
-            font=("微軟正黑體", 10),
-            bg="#0f766e",
-            fg="#ffffff",
-            activebackground="#115e59",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=self.check_for_updates
-        )
-        btn_update.pack(side=tk.LEFT, padx=4)
-
-        # 2. 現代流線型頁籤列 (Horizontal Modern Tab Bar)
-        tab_bar_frame = tk.Frame(self, bg="#11111b", height=42, padx=12, pady=4)
-        tab_bar_frame.pack(side=tk.TOP, fill=tk.X)
+        # 2. 表單頁籤列（圓角鈕，選中主色）
+        tab_bar_frame = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
+        tab_bar_frame.pack(side=tk.TOP, fill=tk.X, padx=16, pady=(12, 4))
 
         self.tab_titles = [
             ("🚗 派車單", 0),
@@ -713,26 +805,15 @@ class ReportApp(tk.Tk):
             ("🏢 建物檢查表", 4),
             ("⚖️ 囑託事項表", 5)
         ]
-        
+
         self.tab_buttons = []
         for text, idx in self.tab_titles:
-            btn = tk.Button(
-                tab_bar_frame,
-                text=text,
-                font=("微軟正黑體", 10),
-                bg="#24273a",
-                fg="#a6adc8",
-                activebackground="#3b82f6",
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                padx=14,
-                pady=6,
-                cursor="hand2",
-                command=lambda i=idx: self.switch_to_tab(i)
-            )
-            btn.pack(side=tk.LEFT, padx=3, pady=2)
-            self._bind_tab_hover(btn, idx)
+            btn = ctk.CTkButton(
+                tab_bar_frame, text=text, font=self._font(12), height=36,
+                corner_radius=10, fg_color=("gray85", "gray30"),
+                text_color=("gray15", "gray90"), hover_color=("gray75", "gray40"),
+                command=lambda i=idx: self.switch_to_tab(i))
+            btn.pack(side=tk.LEFT, padx=3)
             self.tab_buttons.append(btn)
 
         # 兼容保留 tpl_combo 物件 (防外部或事件調用報錯)
@@ -740,39 +821,30 @@ class ReportApp(tk.Tk):
         self.tpl_combo.current(self.current_template_idx.get())
 
         # 3. 主體分割工作區 (PanedWindow)
-        paned = tk.PanedWindow(self, orient=tk.HORIZONTAL, sashrelief=tk.FLAT, sashwidth=6, bg="#11111b")
-        paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 6))
+        paned = tk.PanedWindow(self, orient=tk.HORIZONTAL, sashrelief=tk.FLAT,
+                               sashwidth=8, bg=self.P["app_bg"])
+        paned.pack(fill=tk.BOTH, expand=True, padx=16, pady=(4, 8))
 
-        # 3.1 左側表單填寫區 (Left Form Canvas)
-        left_frame = tk.Frame(paned, bg="#1e1e2e")
+        # 3.1 左側表單填寫卡片
+        left_frame = ctk.CTkFrame(paned, corner_radius=16, fg_color=self.P["surface"])
         paned.add(left_frame, minsize=520, width=600)
 
-        left_header = tk.Frame(left_frame, bg="#24273a", height=38, padx=12, pady=6)
+        left_header = tk.Frame(left_frame, bg=self.P["surface"], padx=16, pady=8)
         left_header.pack(fill=tk.X)
         self.form_header_lbl = tk.Label(
-            left_header, 
-            text="📝 欄位資料填寫區", 
-            font=("微軟正黑體", 11, "bold"), 
-            fg="#38bdf8", 
-            bg="#24273a"
-        )
+            left_header, text="📝 欄位資料填寫區",
+            font=("微軟正黑體", 11, "bold"), fg=self.accent[0], bg=self.P["surface"])
         self.form_header_lbl.pack(side=tk.LEFT)
-        
-        tk.Label(
-            left_header,
-            text="(離線自動記憶上次輸入內容)",
-            font=("微軟正黑體", 9),
-            fg="#6c7086",
-            bg="#24273a"
-        ).pack(side=tk.LEFT, padx=8)
+        tk.Label(left_header, text="(離線自動記憶上次輸入內容)",
+                 font=("微軟正黑體", 9), fg=self.P["muted2"],
+                 bg=self.P["surface"]).pack(side=tk.LEFT, padx=8)
 
-        canvas = tk.Canvas(left_frame, bg="#1e1e2e", highlightthickness=0)
+        canvas = tk.Canvas(left_frame, bg=self.P["surface"], highlightthickness=0)
         v_scroll = ttk.Scrollbar(left_frame, orient=tk.VERTICAL, command=canvas.yview)
-        self.scrollable_form = tk.Frame(canvas, bg="#1e1e2e")
+        self.scrollable_form = tk.Frame(canvas, bg=self.P["surface"])
 
         self.scrollable_form.bind(
-            "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-        )
+            "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas_window = canvas.create_window((0, 0), window=self.scrollable_form, anchor="nw")
 
         def on_canvas_configure(event):
@@ -780,127 +852,69 @@ class ReportApp(tk.Tk):
         canvas.bind("<Configure>", on_canvas_configure)
 
         canvas.configure(xscrollcommand=None, yscrollcommand=v_scroll.set)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0), pady=(0, 10))
+        v_scroll.pack(side=tk.RIGHT, fill=tk.Y, pady=(0, 10))
 
         def _on_mousewheel(event):
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
-        # 3.2 右側即時公文排版預覽區 (Right Preview Pane)
-        right_frame = tk.Frame(paned, bg="#181825")
+        # 3.2 右側即時預覽卡片
+        right_frame = ctk.CTkFrame(paned, corner_radius=16, fg_color=self.P["surface"])
         paned.add(right_frame, minsize=460, width=660)
 
-        right_header = tk.Frame(right_frame, bg="#24273a", height=38, padx=12, pady=6)
+        right_header = tk.Frame(right_frame, bg=self.P["surface"], padx=16, pady=8)
         right_header.pack(fill=tk.X)
-        
-        tk.Label(
-            right_header, 
-            text="📄 即時公文排版預覽（產出前自動核對）", 
-            font=("微軟正黑體", 11, "bold"), 
-            fg="#38bdf8", 
-            bg="#24273a"
-        ).pack(side=tk.LEFT)
+        tk.Label(right_header, text="📄 即時公文排版預覽（產出前自動核對）",
+                 font=("微軟正黑體", 11, "bold"), fg=self.accent[0],
+                 bg=self.P["surface"]).pack(side=tk.LEFT)
+        ctk.CTkButton(right_header, text="🔄 立即刷新預覽", font=self._font(11),
+                      height=30, corner_radius=9, fg_color=accent,
+                      hover_color=accent_hover, command=self.refresh_preview).pack(side=tk.RIGHT)
 
-        btn_refresh_preview = tk.Button(
-            right_header, 
-            text="🔄 立即刷新預覽", 
-            font=("微軟正黑體", 9, "bold"), 
-            bg="#2563eb", 
-            fg="#ffffff", 
-            activebackground="#1d4ed8",
-            activeforeground="#ffffff",
-            relief="flat", 
-            padx=10, 
-            pady=2, 
-            cursor="hand2",
-            command=self.refresh_preview
-        )
-        btn_refresh_preview.pack(side=tk.RIGHT)
-
-        preview_container = tk.Frame(right_frame, bg="#181825", padx=6, pady=6)
+        preview_container = tk.Frame(right_frame, bg=self.P["surface"], padx=12, pady=6)
         preview_container.pack(fill=tk.BOTH, expand=True)
 
         self.preview_text = tk.Text(
-            preview_container,
-            wrap=tk.WORD,
-            font=("標楷體", 11),
-            bg="#11111b",
-            fg="#cad3f5",
-            insertbackground="#60a5fa",
-            selectbackground="#3b82f6",
-            selectforeground="#ffffff",
-            padx=14,
-            pady=14,
-            relief="flat",
-            bd=0
-        )
-        prev_scroll = ttk.Scrollbar(preview_container, orient=tk.VERTICAL, command=self.preview_text.yview)
+            preview_container, wrap=tk.WORD, font=("標楷體", 11),
+            bg=self.P["preview_bg"], fg=self.P["text"],
+            insertbackground=self.accent[0], selectbackground=self.accent[0],
+            selectforeground="#ffffff", padx=14, pady=14, relief="flat", bd=0)
+        prev_scroll = ttk.Scrollbar(preview_container, orient=tk.VERTICAL,
+                                    command=self.preview_text.yview)
         self.preview_text.configure(yscrollcommand=prev_scroll.set)
+        self.preview_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, pady=(0, 8))
+        prev_scroll.pack(side=tk.RIGHT, fill=tk.Y, pady=(0, 8))
 
-        self.preview_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        prev_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        # 4. 底部操作列
+        bottom_bar = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
+        bottom_bar.pack(side=tk.BOTTOM, fill=tk.X, padx=16, pady=(0, 14))
 
-        # 4. 底部狀態與主要操作列 (Bottom Action Footer)
-        bottom_bar = tk.Frame(self, bg="#181825", height=56, padx=16, pady=8)
-        bottom_bar.pack(side=tk.BOTTOM, fill=tk.X)
-
-        self.btn_generate = tk.Button(
-            bottom_bar,
-            text="💾 產製 Word 報表 (.docx)",
-            font=("微軟正黑體", 12, "bold"),
-            bg="#10b981",
-            fg="#ffffff",
-            activebackground="#059669",
-            activeforeground="#ffffff",
-            padx=20,
-            pady=6,
-            relief="flat",
-            cursor="hand2",
-            command=self.generate_report
-        )
+        self.btn_generate = ctk.CTkButton(
+            bottom_bar, text="💾 產製 Word 報表 (.docx)", font=self._font(14, bold=True),
+            height=44, corner_radius=12, fg_color=accent, hover_color=accent_hover,
+            command=self.generate_report)
         self.btn_generate.pack(side=tk.LEFT, padx=(0, 10))
 
-        self.btn_open_file = tk.Button(
-            bottom_bar,
-            text="📑 開啟產出 Word 檔",
-            font=("微軟正黑體", 10, "bold"),
-            bg="#2563eb",
-            fg="#ffffff",
-            activebackground="#1d4ed8",
-            activeforeground="#ffffff",
-            padx=14,
-            pady=6,
-            state="disabled",
-            relief="flat",
-            cursor="hand2",
-            command=self.open_last_file
-        )
+        self.btn_open_file = ctk.CTkButton(
+            bottom_bar, text="📑 開啟產出 Word 檔", font=self._font(12, bold=True),
+            height=44, corner_radius=12, fg_color=("gray85", "gray30"),
+            text_color=("gray15", "gray90"), hover_color=("gray75", "gray40"),
+            state="disabled", text_color_disabled=("gray45", "gray60"),
+            command=self.open_last_file)
         self.btn_open_file.pack(side=tk.LEFT, padx=5)
 
-        self.btn_open_dir = tk.Button(
-            bottom_bar,
-            text="📂 開啟輸出資料夾",
-            font=("微軟正黑體", 10),
-            bg="#334155",
-            fg="#cad3f5",
-            activebackground="#475569",
-            activeforeground="#ffffff",
-            padx=12,
-            pady=6,
-            relief="flat",
-            cursor="hand2",
-            command=self.open_output_dir
-        )
+        self.btn_open_dir = ctk.CTkButton(
+            bottom_bar, text="📂 開啟輸出資料夾", font=self._font(12),
+            height=44, corner_radius=12, fg_color=("gray85", "gray30"),
+            text_color=("gray15", "gray90"), hover_color=("gray75", "gray40"),
+            command=self.open_output_dir)
         self.btn_open_dir.pack(side=tk.LEFT, padx=5)
 
         self.status_lbl = tk.Label(
             bottom_bar,
             text="✨ 系統就緒。請確認左側欄位後，點擊「產製 Word 報表」。",
-            font=("微軟正黑體", 10),
-            fg="#94a3b8",
-            bg="#181825"
-        )
+            font=("微軟正黑體", 10), fg=self.P["muted"], bg=self.P["app_bg"])
         self.status_lbl.pack(side=tk.RIGHT, padx=10)
 
         # 5. 建立各表單內容
@@ -1808,7 +1822,7 @@ class ReportApp(tk.Tk):
     # 建立表單四：派車單
     # =========================================================================
     def create_form_template_4(self):
-        f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
+        f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
         self.form_frames.append(f)
 
         # 1. 機關標題與申請人資訊
@@ -2014,7 +2028,7 @@ class ReportApp(tk.Tk):
     # 建立表單一：地政規費退還申請書 (14 欄表格)
     # =========================================================================
     def create_form_template_1(self):
-        f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
+        f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
         self.form_frames.append(f)
 
         sec1 = ttk.LabelFrame(f, text="【基本資訊】")
@@ -2345,7 +2359,7 @@ class ReportApp(tk.Tk):
     # 建立表單二：改期複丈簽呈 (ss0005)
     # =========================================================================
     def create_form_template_2(self):
-        f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
+        f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
         self.form_frames.append(f)
 
         # 1. 案件類別（單選，預設空白，無勾選時簽呈右上表格全為 □）
@@ -2538,7 +2552,7 @@ class ReportApp(tk.Tk):
     # 建立表單三：南投縣草屯地政事務所溢繳地政規費退還簽辦單 (10 欄表格)
     # =========================================================================
     def create_form_template_3(self):
-        f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
+        f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
         self.form_frames.append(f)
 
         # 1. 申請案號與人員
@@ -2586,7 +2600,7 @@ class ReportApp(tk.Tk):
 
         tk.Button(r_mode, text="草土字 (土地複丈)", font=("微軟正黑體", 8, "bold"), bg="#3498db", fg="white", relief="flat", command=set_f3_soil).pack(side=tk.LEFT, padx=3)
         tk.Button(r_mode, text="草建字 (建物測量)", font=("微軟正黑體", 8, "bold"), bg="#9b59b6", fg="white", relief="flat", command=set_f3_build).pack(side=tk.LEFT, padx=3)
-        tk.Button(r_mode, text="↺ 案號人員全留白", font=("微軟正黑體", 8), bg="#334155", fg="#cad3f5", relief="flat", command=clear_f3_applicant).pack(side=tk.LEFT, padx=6)
+        tk.Button(r_mode, text="↺ 案號人員全留白", font=("微軟正黑體", 8), bg="#334155", fg=self.P["text"], relief="flat", command=clear_f3_applicant).pack(side=tk.LEFT, padx=6)
 
         r1 = tk.Frame(sec1, padx=8, pady=3)
         r1.pack(fill=tk.X)
@@ -2677,7 +2691,7 @@ class ReportApp(tk.Tk):
             self.refresh_preview()
 
         tk.Button(r_calc, text="設扣除800", font=("微軟正黑體", 8, "bold"), bg="#f39c12", fg="white", relief="flat", command=set_f3_deduct_800).pack(side=tk.LEFT, padx=4)
-        tk.Button(r_calc, text="↺ 金額全清空 (民眾自填)", font=("微軟正黑體", 8), bg="#334155", fg="#cad3f5", relief="flat", command=clear_f3_fees).pack(side=tk.LEFT, padx=4)
+        tk.Button(r_calc, text="↺ 金額全清空 (民眾自填)", font=("微軟正黑體", 8), bg="#334155", fg=self.P["text"], relief="flat", command=clear_f3_fees).pack(side=tk.LEFT, padx=4)
         
         g_f3 = tk.Frame(sec2, padx=8, pady=4)
         g_f3.pack(fill=tk.X)
@@ -2728,7 +2742,7 @@ class ReportApp(tk.Tk):
             self.f3_copy_count.set("")
             self.refresh_preview()
 
-        tk.Button(r_docs, text="↺ 全部留白", font=("微軟正黑體", 8), bg="#334155", fg="#cad3f5", relief="flat", command=clear_f3_docs).pack(side=tk.LEFT, padx=8)
+        tk.Button(r_docs, text="↺ 全部留白", font=("微軟正黑體", 8), bg="#334155", fg=self.P["text"], relief="flat", command=clear_f3_docs).pack(side=tk.LEFT, padx=8)
 
         # 4. 退還方式與委任 (預設全空白留給民眾填寫)
         sec4 = ttk.LabelFrame(f, text="【退還方式、委任關係與具領（預設全空白，留給民眾親勾親簽）】")
@@ -2748,7 +2762,7 @@ class ReportApp(tk.Tk):
             self.f3_check_mail.set(False)
             self.f3_check_self.set(False)
             self.refresh_preview()
-        tk.Button(r_p3, text="↺ 留白由民眾親勾", font=("微軟正黑體", 8), bg="#334155", fg="#cad3f5", relief="flat", command=clear_f3_pay).pack(side=tk.LEFT, padx=5)
+        tk.Button(r_p3, text="↺ 留白由民眾親勾", font=("微軟正黑體", 8), bg="#334155", fg=self.P["text"], relief="flat", command=clear_f3_pay).pack(side=tk.LEFT, padx=5)
 
         r_v3 = tk.Frame(sec4, padx=8, pady=3)
         r_v3.pack(fill=tk.X)
@@ -2795,7 +2809,7 @@ class ReportApp(tk.Tk):
     # 建立表單五：建物檢查表 (新成屋三維圖資檢查表)
     # =========================================================================
     def create_form_template_5(self):
-        f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
+        f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
         self.form_frames.append(f)
 
         # 1. 機關標題與填表日期
@@ -2956,7 +2970,7 @@ class ReportApp(tk.Tk):
     # 建立表單六：囑託事項表（法院／鎮公所調解委員會／自訂機關）
     # =========================================================================
     def create_form_template_6(self):
-        f = tk.Frame(self.scrollable_form, bg="#1e1e2e", padx=10, pady=10)
+        f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
         self.form_frames.append(f)
 
         # 1. 囑託機關與文號（機關不寫死：法院／鎮公所調解委員會／自訂）
@@ -3099,34 +3113,18 @@ class ReportApp(tk.Tk):
         tk.Label(r_info, text="💡 本表單以標準 A4 單頁滿頁規格產製，上半部保留大面積【說明略圖(點之記)】空白手繪區，\n　右下角已自動配置【囑託機關人員 簽章】與【鑑定人 簽章】專用簽章欄（選法院時為法院人員）。",
                  font=("微軟正黑體", 9), fg="#2980b9", justify=tk.LEFT).pack(side=tk.LEFT)
 
-    def _bind_tab_hover(self, btn, idx):
-        """頁籤懸停效果"""
-        def on_enter(e):
-            if self.current_template_idx.get() != idx:
-                btn.configure(bg="#313244", fg="#cad3f5")
-        def on_leave(e):
-            if self.current_template_idx.get() != idx:
-                btn.configure(bg="#24273a", fg="#a6adc8")
-        btn.bind("<Enter>", on_enter)
-        btn.bind("<Leave>", on_leave)
-
     def _update_tab_buttons_ui(self, active_idx):
-        """更新頁籤按鈕高亮狀態與標題提示"""
+        """更新頁籤按鈕高亮狀態與標題提示（選中主色，比照出納程式）"""
         if not hasattr(self, "tab_buttons"):
             return
         for i, btn in enumerate(self.tab_buttons):
             if i == active_idx:
-                btn.configure(
-                    bg="#3b82f6", 
-                    fg="#ffffff", 
-                    font=("微軟正黑體", 10, "bold")
-                )
+                btn.configure(fg_color=self.accent[0], hover_color=self.accent[1],
+                              text_color="#ffffff", font=self._font(12, bold=True))
             else:
-                btn.configure(
-                    bg="#24273a", 
-                    fg="#a6adc8", 
-                    font=("微軟正黑體", 10)
-                )
+                btn.configure(fg_color=("gray85", "gray30"),
+                              hover_color=("gray75", "gray40"),
+                              text_color=("gray15", "gray90"), font=self._font(12))
         if hasattr(self, "form_header_lbl") and hasattr(self, "tab_titles") and active_idx < len(self.tab_titles):
             title_text = self.tab_titles[active_idx][0]
             self.form_header_lbl.configure(text=f"📝 {title_text} - 欄位填寫區")
@@ -4393,7 +4391,7 @@ class ReportApp(tk.Tk):
                 doc_generator.generate_court_commission_doc(d, file_path)
 
             self.last_generated_file = file_path
-            self.btn_open_file.config(state="normal")
+            self.btn_open_file.configure(state="normal")
             self.status_lbl.config(text=f"✅ 已成功產製：{os.path.basename(file_path)}")
             
             res = messagebox.askyesno("產製成功", f"【{doc_title}】已成功產製！\n\n儲存路徑：\n{file_path}\n\n是否立即用 Word 開啟此檔案檢視？")
