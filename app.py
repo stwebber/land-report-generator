@@ -19,6 +19,7 @@ from PIL import Image, ImageTk
 import qrcode
 import doc_generator
 import mobile_ocr_service
+import updater
 
 if getattr(sys, 'frozen', False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -604,7 +605,7 @@ class ReportApp(tk.Tk):
 
         badge_lbl = tk.Label(
             title_container,
-            text="v2.5 離線穩定版",
+            text="v2 離線穩定版",
             font=("微軟正黑體", 9, "bold"),
             fg="#38bdf8",
             bg="#1e1e2e",
@@ -681,6 +682,22 @@ class ReportApp(tk.Tk):
             command=self.clear_current_form
         )
         btn_clear.pack(side=tk.LEFT, padx=4)
+
+        btn_update = tk.Button(
+            tools_frame,
+            text="🔄 檢查更新",
+            font=("微軟正黑體", 10),
+            bg="#0f766e",
+            fg="#ffffff",
+            activebackground="#115e59",
+            activeforeground="#ffffff",
+            relief="flat",
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=self.check_for_updates
+        )
+        btn_update.pack(side=tk.LEFT, padx=4)
 
         # 2. 現代流線型頁籤列 (Horizontal Modern Tab Bar)
         tab_bar_frame = tk.Frame(self, bg="#11111b", height=42, padx=12, pady=4)
@@ -4033,6 +4050,10 @@ class ReportApp(tk.Tk):
         if hasattr(self, "_save_timer") and self._save_timer:
             self.after_cancel(self._save_timer)
         self._save_timer = self.after(1000, self.save_state)
+
+    def check_for_updates(self):
+        """程式內檢查更新（背景執行 git pull，見 updater.py）"""
+        updater.check_for_updates(self, BASE_DIR, on_restart=self.save_state)
 
     def on_closing(self):
         """關閉視窗前立即儲存狀態"""
