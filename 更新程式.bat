@@ -1,44 +1,34 @@
 @echo off
-chcp 65001 >nul
-title 地政公文報表產製系統 - 更新程式
-cd /d "%~dp0"
-echo ============================================
-echo   地政公文報表產製系統 - 一鍵更新
-echo ============================================
-echo.
-where git >nul 2>nul
-if errorlevel 1 (
-    echo [錯誤] 這台電腦找不到 git，無法自動更新。
-    echo 請改到 GitHub 下載最新版 ZIP，解壓縮後覆蓋這個資料夾：
-    echo https://github.com/stwebber/land-report-generator
-    echo.
-    pause
-    exit /b 1
-)
-if not exist ".git" (
-    echo [錯誤] 這個資料夾不是用 git 下載的，無法自動更新。
-    echo 請改到 GitHub 下載最新版 ZIP，解壓縮後覆蓋這個資料夾：
-    echo https://github.com/stwebber/land-report-generator
-    echo.
-    pause
-    exit /b 1
-)
-echo 正在從 GitHub 拉取最新版本，請稍候...
-echo.
-git pull
-if errorlevel 1 (
-    echo.
-    echo [錯誤] 更新失敗，可能是網路問題，或本機檔案有改動造成衝突。
-    echo 請確認網路後再試一次；還是不行的話，
-    echo 請改到 GitHub 下載最新版 ZIP，解壓縮後覆蓋這個資料夾：
-    echo https://github.com/stwebber/land-report-generator
-    echo.
-    pause
-    exit /b 1
-)
-echo.
-echo ============================================
-echo   更新完成！現在可以開啟程式使用了。
-echo ============================================
-echo.
+rem Land Report Generator - update from GitHub (source version)
+rem NOTE: keep this file pure ASCII (see start.bat for the reason).
+setlocal
+pushd "%~dp0"
+git --version >nul 2>&1
+if not errorlevel 1 goto :do_pull
+echo [ERROR] Git was not found on this computer.
+echo Install Git from https://git-scm.com/downloads then run this file again,
+echo or download the latest zip and overwrite the program files
+echo (app_config.json and settings.json are kept, your settings carry over):
+echo https://github.com/stwebber/land-report-generator
 pause
+popd
+exit /b 1
+:do_pull
+if exist ".git" goto :pull
+echo [ERROR] This folder was not downloaded with git, cannot auto-update.
+echo Download the latest zip and overwrite the program files:
+echo https://github.com/stwebber/land-report-generator
+pause
+popd
+exit /b 1
+:pull
+git pull
+if not errorlevel 1 goto :done
+echo.
+echo [ERROR] Update failed. Check the network, or local changes may conflict.
+echo You can also download the latest zip and overwrite the program files:
+echo https://github.com/stwebber/land-report-generator
+pause
+:done
+popd
+endlocal

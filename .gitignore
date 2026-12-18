@@ -14,6 +14,7 @@ output/
 
 # Local personal settings & sensitive roster data
 app_config.json
+settings.json
 personnel_roster.json
 
 # OS / Editor

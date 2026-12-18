@@ -673,7 +673,10 @@ def generate_survey_reschedule_doc(d, output_path):
 
     top_table = doc.add_table(rows=4, cols=1)
     top_table.alignment = WD_TABLE_ALIGNMENT.RIGHT
-    set_table_borders(top_table)
+    top_table.autofit = False
+    top_table.columns[0].width = Inches(1.6)
+    # 右上案類別不畫表格框線（透明表格保留對齊），文字留在原本相對位置
+    set_table_transparent(top_table)
     top_items = [
         f"{box_char(d.get('type_land', False))} 土地複丈",
         f"{box_char(d.get('type_build', False))} 建物複丈",
@@ -688,8 +691,9 @@ def generate_survey_reschedule_doc(d, output_path):
 
     title_p = doc.add_paragraph()
     title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    title_p.paragraph_format.space_before = Pt(14)
-    title_p.paragraph_format.space_after = Pt(20)
+    # 簽呈內容整體上移：縮小標題前後間距（右上案類別位置不變）
+    title_p.paragraph_format.space_before = Pt(2)
+    title_p.paragraph_format.space_after = Pt(10)
     run = title_p.add_run("簽  呈")
     run.font.name = "標楷體"
     run.font.size = Pt(22)
