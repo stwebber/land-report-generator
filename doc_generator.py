@@ -1921,20 +1921,47 @@ def generate_building_check_doc(d, output_path):
 
 
 # ==============================================================================
-# 6. 法院囑託事項表 (法官現場囑託事項紀錄表，A4 單頁滿頁排版)
+# 6. 囑託事項表（法院／鎮公所調解委員會／自訂機關，A4 單頁滿頁排版）
+def _commission_labels(d):
+    """依囑託機關類型決定表單文字，機關不寫死為法院。"""
+    agency_type = (d.get('agency_type') or '').strip()
+    agency_name = (d.get('agency_name') or d.get('court_name') or '').strip()
+    if not agency_type:
+        agency_type = '法院' if ('法院' in agency_name or not agency_name) else '自訂機關'
+    if not agency_name:
+        agency_name = '草屯鎮公所調解委員會' if agency_type == '鎮公所調解委員會' else '臺灣南投地方法院'
+    if agency_type == '法院':
+        return {
+            'agency_name': agency_name,
+            'title': '法院囑託鑑測案件法官現場囑託事項紀錄表',
+            'name_label': '法院名稱',
+            'inst_head': '法官囑託事項',
+            'sig_label': '法  院  人  員',
+            'inst_blank': '（大區塊留白，供法官現場囑託記錄）',
+        }
+    # 鎮公所調解委員會／自訂機關：表單不出現「法院」「法官」字樣
+    return {
+        'agency_name': agency_name,
+        'title': f'{agency_name}囑託鑑測案件現場囑託事項紀錄表',
+        'name_label': '囑託機關',
+        'inst_head': '囑託事項',
+        'sig_label': '囑  託  機  關  人  員',
+        'inst_blank': '（大區塊留白，供現場囑託記錄）',
+    }
 # ==============================================================================
 def preview_court_commission_text(d):
-    """產生法院囑託事項表之純文字即時預覽"""
-    court_name = d.get('court_name', '臺灣南投地方法院').strip() or '臺灣南投地方法院'
+    """產生囑託事項表之純文字即時預覽"""
+    lb = _commission_labels(d)
+    court_name = lb['agency_name']
     doc_no = d.get('doc_no', '').strip()
     loc_text = d.get('location_text', '').strip()
     time_text = d.get('time_text', '').strip()
     instructions = d.get('instructions', '').strip()
 
     lines = []
-    lines.append("【法院囑託鑑測案件法官現場囑託事項紀錄表】".center(64))
+    lines.append(f"【{lb['title']}】".center(64))
     lines.append("=" * 68)
-    lines.append(f"法院名稱：{court_name}")
+    lines.append(f"{lb['name_label']}：{court_name}")
     lines.append(f"囑託文號：{doc_no}")
     lines.append(f"坐落地號：{loc_text}")
     lines.append(f"現場時間：{time_text}")
@@ -1942,22 +1969,21 @@ def preview_court_commission_text(d):
     lines.append("【說明略圖(點之記)】")
     lines.append("（大區塊留白，供現場手繪點之記或黏貼圖面）")
     lines.append("-" * 68)
-    lines.append("【法官囑託事項】")
-    lines.append("【法官囑託事項】")
+    lines.append(f"【{lb['inst_head']}】")
     if instructions:
         lines.append(instructions)
     else:
-        lines.append("（大區塊留白，供法官現場囑託記錄）")
+        lines.append(lb['inst_blank'])
     lines.append("-" * 68)
-    lines.append("簽章欄（右下角）：法  院  人  員              簽章\n                  鑑  測  人  員              簽章")
+    lines.append(f"簽章欄（右下角）：{lb['sig_label']}              簽章\n                  鑑  測  人  員              簽章")
     return "\n".join(lines)
 
 
 def generate_court_commission_doc(d, output_path):
     """
-    產製【法院囑託事項表】（法院囑託鑑測案件法官現場囑託事項紀錄表，A4 單頁滿頁排版）
+    產製【囑託事項表】（囑託機關可選法院／鎮公所調解委員會／自訂，A4 單頁滿頁排版）
     - 說明略圖與囑託事項方框均依標準公文字體填滿 A4 單頁
-    - 法官囑託事項框與最下方簽章區採無縫分離設計，固定法院人員及鑑測人員簽章於方框最右下角
+    - 囑託事項框與最下方簽章區採無縫分離設計，固定囑託機關人員及鑑測人員簽章於方框最右下角
     """
     doc = Document()
     sec = doc.sections[0]
@@ -1975,7 +2001,7 @@ def generate_court_commission_doc(d, output_path):
     total_w = sum(col_dxas)
 
     # 7 列表格：
-    # 0=標題, 1=法院名稱與文號, 2=坐落地號, 3=時間, 4=說明略圖(點之記), 5=法官囑託事項上方, 6=法院與鑑測人員簽章固定右下角
+    # 0=標題, 1=囑託機關名稱與文號, 2=坐落地號, 3=時間, 4=說明略圖(點之記), 5=囑託事項上方, 6=囑託機關與鑑測人員簽章固定右下角
     table = doc.add_table(rows=7, cols=4)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
 
@@ -1995,17 +2021,18 @@ def generate_court_commission_doc(d, output_path):
     cell_title = r0.cells[0]
     for c in r0.cells[1:]:
         cell_title.merge(c)
-    cell_title.text = "法院囑託鑑測案件法官現場囑託事項紀錄表"
+    lb = _commission_labels(d)
+    cell_title.text = lb['title']
     set_cell_font(cell_title, font_name="標楷體", size_pt=16, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
     cell_title.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
-    # Row 1: 法院名稱 (c0), 內容 (c1), 囑託文號 (c2), 內容 (c3)
+    # Row 1: 囑託機關名稱 (c0), 內容 (c1), 囑託文號 (c2), 內容 (c3)
     r1 = table.rows[1]
-    r1.cells[0].text = "法院名稱"
+    r1.cells[0].text = lb['name_label']
     set_cell_font(r1.cells[0], font_name="標楷體", size_pt=13, bold=False, align=WD_ALIGN_PARAGRAPH.CENTER)
     r1.cells[0].vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
-    court_name = d.get('court_name', '臺灣南投地方法院').strip() or '臺灣南投地方法院'
+    court_name = lb['agency_name']
     r1.cells[1].text = court_name
     set_cell_font(r1.cells[1], font_name="標楷體", size_pt=12.5, bold=False, align=WD_ALIGN_PARAGRAPH.CENTER)
     r1.cells[1].vertical_alignment = WD_ALIGN_VERTICAL.CENTER
@@ -2080,14 +2107,14 @@ def generate_court_commission_doc(d, output_path):
     set_cell_font(cell_map, font_name="標楷體", size_pt=13, bold=False, align=WD_ALIGN_PARAGRAPH.LEFT, space_before_pt=4, space_after_pt=4)
     cell_map.vertical_alignment = WD_ALIGN_VERTICAL.TOP
 
-    # Row 5: 法官囑託事項 (span 4, 無下框線以與第 6 列無縫融合)
+    # Row 5: 囑託事項 (span 4, 無下框線以與第 6 列無縫融合)
     r5 = table.rows[5]
     cell_inst = r5.cells[0]
     for c in r5.cells[1:]:
         cell_inst.merge(c)
 
     p_inst_head = cell_inst.paragraphs[0]
-    p_inst_head.text = "法官囑託事項 :"
+    p_inst_head.text = f"{lb['inst_head']} :"
     p_inst_head.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p_inst_head.paragraph_format.space_before = Pt(4)
     p_inst_head.paragraph_format.space_after = Pt(4)
@@ -2110,14 +2137,14 @@ def generate_court_commission_doc(d, output_path):
 
     cell_inst.vertical_alignment = WD_ALIGN_VERTICAL.TOP
 
-    # Row 6: 法院人員與鑑測人員簽章 (span 4, 無上框線, 固定於最右下角)
+    # Row 6: 囑託機關人員與鑑測人員簽章 (span 4, 無上框線, 固定於最右下角)
     r6 = table.rows[6]
     cell_sig = r6.cells[0]
     for c in r6.cells[1:]:
         cell_sig.merge(c)
 
     p_sig1 = cell_sig.paragraphs[0]
-    p_sig1.text = "法  院  人  員              簽章"
+    p_sig1.text = f"{lb['sig_label']}              簽章"
     p_sig1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     p_sig1.paragraph_format.space_before = Pt(0)
     p_sig1.paragraph_format.space_after = Pt(6)
