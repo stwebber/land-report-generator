@@ -4765,7 +4765,7 @@ class ReportApp(ctk.CTk):
             p.text(46, ny, note, 9, anchor="nw", wrap=703, justify="left")
             ny += len(p._wrap_lines(note, 9, False, 703)) * 15 + 3
 
-    # ---------- 改期複丈簽呈（公文版面：右上案類別框＋標題＋內文） ----------
+    # ---------- 改期複丈簽呈（公文版面：右上案類別＋標題＋內文） ----------
     def _preview_reschedule(self, p, d):
         box = doc_generator.box_char
         top_items = [f"{box(d.get('type_land', False))} 土地複丈",
@@ -4773,8 +4773,12 @@ class ReportApp(ctk.CTk):
                      f"{box(d.get('type_court', False))} 法院囑託",
                      f"{box(d.get('type_other', False))} "
                      f"{d.get('type_other_desc', '') if d.get('type_other') else '　　　'}"]
-        p.table(588, 44, [(34, [(150, t, {"align": "left", "size": 11.5})]) for t in top_items])
-        p.text(397, 238, "簽  呈", 28, bold=True)
+        # 右上案類別不畫表格框線，文字留在原本相對位置
+        # （原表格 x=588、列高 34、文字左內距 7，逐列置中）
+        for i, t in enumerate(top_items):
+            p.text(595, 61 + i * 34, t, 11.5, anchor="w", justify="left")
+        # 簽呈內容整體上移（標題與內文），簽核／日期維持頁面下方
+        p.text(397, 204, "簽  呈", 28, bold=True)
         ry = d.get('rec_y', '').strip() or '     '
         rm = d.get('rec_m', '').strip() or '   '
         rd = d.get('rec_d', '').strip() or '   '
@@ -4787,7 +4791,7 @@ class ReportApp(ctk.CTk):
             rec_word = '草土' if d.get('rec_soil') else ('草建' if d.get('rec_build') else '')
         rec_prefix = f"收件{rec_word}字第" if rec_word else "收件第"
         x, w = 76, 642
-        y = 300
+        y = 262
         y = p.paragraph(x, y, w, f"查本所　{ry} 年　{rm} 月　{rd} 日{rec_prefix}　{rno} 號\n"
                                  f"案件受指派於　{sy} 年　{sm} 月　{sd} 日前往實地複丈。", 15)
         reasons = [(d.get('r_rain', False), "因是日遇雨天，無法實地測量作業。"),
