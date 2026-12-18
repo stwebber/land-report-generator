@@ -127,6 +127,122 @@ def get_today_roc():
     roc_year = today.year - 1911
     return str(roc_year), f"{today.month:02d}", f"{today.day:02d}"
 
+class _PaperPreview:
+    """A4 白紙繪圖工具（座標以 794x1123 紙面為基準，比照出納程式縮放）。"""
+
+    def __init__(self, canvas, x0, y0, scale, font_name):
+        self.canvas = canvas
+        self.x0, self.y0, self.s = x0, y0, scale
+        self.font_name = font_name
+
+    def _font(self, size, bold=False):
+        # 負數大小=像素；size 以 pt 計，換算 px（96/72）與紙面座標同比例
+        return (self.font_name, -max(7, round(size * self.s * 4 / 3)),
+                "bold" if bold else "normal")
+
+    def text(self, x, y, value, size=13, bold=False, anchor="center",
+             wrap=None, justify="center"):
+        self.canvas.create_text(
+            self.x0 + x * self.s, self.y0 + y * self.s, text=value,
+            font=self._font(size, bold), fill="#111111", anchor=anchor,
+            width=(wrap * self.s if wrap else 0), justify=justify)
+
+    def rect(self, x, y, w, h, **kw):
+        kw.setdefault("outline", "#111111")
+        self.canvas.create_rectangle(self.x0 + x * self.s, self.y0 + y * self.s,
+                                     self.x0 + (x + w) * self.s, self.y0 + (y + h) * self.s,
+                                     width=max(1, self.s), **kw)
+
+    _font_cache = {}
+    _char_w_cache = {}
+
+    def _wrap_lines(self, value, size, bold, max_w):
+        """依字寬逐字斷行（中英文混排），回傳行清單（字寬有快取，輸入即時重繪不卡）。"""
+        px = -max(7, round(size * self.s * 4 / 3))
+        key = (self.font_name, px, bold)
+        font = self._font_cache.get(key)
+        if font is None:
+            font = tkfont.Font(family=self.font_name, size=px,
+                               weight="bold" if bold else "normal")
+            self._font_cache[key] = font
+        limit = max_w * self.s
+        lines = []
+        for raw in str(value).split("\n"):
+            if not raw:
+                lines.append("")
+                continue
+            line, line_w = "", 0
+            for ch in raw:
+                ck = (key, ch)
+                cw = self._char_w_cache.get(ck)
+                if cw is None:
+                    cw = font.measure(ch)
+                    self._char_w_cache[ck] = cw
+                if line and line_w + cw > limit:
+                    lines.append(line)
+                    line = "" if ch == " " else ch
+                    line_w = 0 if ch == " " else cw
+                else:
+                    line += ch
+                    line_w += cw
+            lines.append(line)
+        return lines
+
+    def _fit_size(self, value, size, bold, max_w, max_h):
+        """文字放不進格子時自動縮小字體，避免溢出蓋到隔壁欄。"""
+        size = float(size)
+        while size > 8:
+            lines = self._wrap_lines(value, size, bold, max_w)
+            if len(lines) * size * 1.55 <= max_h:
+                return size, lines
+            size -= 0.5
+        return size, self._wrap_lines(value, size, bold, max_w)
+
+    def cell(self, x, y, w, h, value, size=12.5, bold=False, align="center",
+             valign="center"):
+        self.rect(x, y, w, h)
+        if value is None or str(value) == "":
+            return
+        pad = 7
+        fit_size, lines = self._fit_size(str(value), size, bold, w - pad * 2, h - 8)
+        line_h = fit_size * 1.55
+        total_h = len(lines) * line_h
+        if valign == "top":
+            top = y + 7
+        elif valign == "bottom":
+            top = y + h - 7 - total_h
+        else:
+            top = y + (h - total_h) / 2
+        for i, line in enumerate(lines):
+            cy = top + line_h * (i + 0.5)
+            if align == "left":
+                self.text(x + pad, cy, line, fit_size, bold, anchor="w", justify="left")
+            elif align == "right":
+                self.text(x + w - pad, cy, line, fit_size, bold, anchor="e", justify="right")
+            else:
+                self.text(x + w / 2, cy, line, fit_size, bold, anchor="center")
+
+    def table(self, x, y, rows):
+        """rows: [(列高, [(欄寬, 文字, 選項 dict), ...]), ...]，回傳表格底部 y。"""
+        cy = y
+        for row_h, cells in rows:
+            cx = x
+            for cell_w, value, opts in cells:
+                self.cell(cx, cy, cell_w, row_h, value, **opts)
+                cx += cell_w
+            cy += row_h
+        return cy
+
+    def paragraph(self, x, y, w, value, size=15, bold=False):
+        """公文段落：左對齊逐行繪製，回傳下一段起始 y。"""
+        lines = self._wrap_lines(str(value), size, bold, w)
+        line_h = size * 1.7
+        for i, line in enumerate(lines):
+            self.text(x, y + line_h * (i + 0.5), line, size, bold,
+                      anchor="w", justify="left")
+        return y + len(lines) * line_h
+
+
 class ReportApp(ctk.CTk):
     def __init__(self):
         self.settings = load_settings()
@@ -865,7 +981,7 @@ class ReportApp(ctk.CTk):
 
         right_header = tk.Frame(right_frame, bg=self.P["surface"], padx=16, pady=8)
         right_header.pack(fill=tk.X)
-        tk.Label(right_header, text="📄 即時公文排版預覽（產出前自動核對）",
+        tk.Label(right_header, text="📄 即時預覽（與產出 Word 相同版面）",
                  font=("微軟正黑體", 11, "bold"), fg=self.accent[0],
                  bg=self.P["surface"]).pack(side=tk.LEFT)
         ctk.CTkButton(right_header, text="🔄 立即刷新預覽", font=self._font(11),
@@ -875,16 +991,12 @@ class ReportApp(ctk.CTk):
         preview_container = tk.Frame(right_frame, bg=self.P["surface"], padx=12, pady=6)
         preview_container.pack(fill=tk.BOTH, expand=True)
 
-        self.preview_text = tk.Text(
-            preview_container, wrap=tk.WORD, font=("標楷體", 11),
-            bg=self.P["preview_bg"], fg=self.P["text"],
-            insertbackground=self.accent[0], selectbackground=self.accent[0],
-            selectforeground="#ffffff", padx=14, pady=14, relief="flat", bd=0)
-        prev_scroll = ttk.Scrollbar(preview_container, orient=tk.VERTICAL,
-                                    command=self.preview_text.yview)
-        self.preview_text.configure(yscrollcommand=prev_scroll.set)
-        self.preview_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, pady=(0, 8))
-        prev_scroll.pack(side=tk.RIGHT, fill=tk.Y, pady=(0, 8))
+        # 照表單版面的白紙預覽（比照出納憑證黏存單程式的 Canvas 做法）
+        self._preview_resize_job = None
+        self.preview_canvas = tk.Canvas(preview_container, highlightthickness=0,
+                                        bg="#e8eaed")
+        self.preview_canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        self.preview_canvas.bind("<Configure>", self._on_preview_resize)
 
         # 4. 底部操作列
         bottom_bar = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
@@ -4275,32 +4387,491 @@ class ReportApp(ctk.CTk):
         except Exception:
             pass
 
-    def refresh_preview(self):
-        """更新右側即時預覽文字並安排自動存檔"""
-        idx = self.current_template_idx.get()
-        preview_content = ""
-        if idx == 0:
-            d = self.get_data_f4()
-            preview_content = doc_generator.preview_dispatch_text(d)
-        elif idx == 1:
-            d = self.get_data_f1()
-            preview_content = doc_generator.preview_fee_refund_text(d)
-        elif idx == 2:
-            d = self.get_data_f3()
-            preview_content = doc_generator.preview_yi_refund_text(d)
-        elif idx == 3:
-            d = self.get_data_f2()
-            preview_content = doc_generator.preview_survey_reschedule_text(d)
-        elif idx == 4:
-            d = self.get_data_f5()
-            preview_content = doc_generator.preview_building_check_text(d)
-        elif idx == 5:
-            d = self.get_data_f6()
-            preview_content = doc_generator.preview_court_commission_text(d)
+# =========================================================================
+    # 即時預覽（比照出納憑證黏存單程式：白紙卡片、照表單版面繪製）
+    # 右側 Canvas 畫 A4 白紙（陰影＋標楷體），6 種表單各自照產出 Word 的
+    # 表格列／欄版面繪製；資料與產出共用同一份 get_data_*，輸入即時反映。
+    # =========================================================================
+    PAPER_FONT = "DFKai-SB"  # 標楷體，預覽比照列印表單（與出納程式相同）
 
-        self.preview_text.delete("1.0", tk.END)
-        self.preview_text.insert(tk.END, preview_content)
+    def _on_preview_resize(self, _event=None):
+        if getattr(self, "_preview_resize_job", None):
+            try:
+                self.after_cancel(self._preview_resize_job)
+            except Exception:
+                pass
+        self._preview_resize_job = self.after(80, self._draw_preview)
+
+    def refresh_preview(self):
+        """更新右側照版面即時預覽並安排自動存檔（欄位輸入即時呼叫）。"""
+        self._draw_preview()
         self.schedule_auto_save()
+
+    def _current_preview_data(self):
+        idx = self.current_template_idx.get()
+        getter = {0: self.get_data_f4, 1: self.get_data_f1, 2: self.get_data_f3,
+                  3: self.get_data_f2, 4: self.get_data_f5,
+                  5: self.get_data_f6}.get(idx, self.get_data_f4)
+        return idx, getter()
+
+    def _draw_preview(self):
+        canvas = getattr(self, "preview_canvas", None)
+        if canvas is None:
+            return
+        try:
+            if not canvas.winfo_exists():
+                return
+        except Exception:
+            return
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width < 80 or height < 80:
+            return
+        canvas.delete("all")
+        # A4 直式紙張，置中、留邊距，帶淡淡陰影（與出納程式相同做法）
+        paper_w = min(width - 36, (height - 36) / 1.4142)
+        paper_h = paper_w * 1.4142
+        x0, y0 = (width - paper_w) / 2, (height - paper_h) / 2
+        s = paper_w / 794.0  # 以 A4 794px 寬為基準縮放
+        canvas.create_rectangle(x0 + 4, y0 + 5, x0 + paper_w + 4, y0 + paper_h + 5,
+                                fill="#c9ccd1", outline="")
+        canvas.create_rectangle(x0, y0, x0 + paper_w, y0 + paper_h,
+                                fill="white", outline="#b6b9bf")
+        paper = _PaperPreview(canvas, x0, y0, s, self.PAPER_FONT)
+        try:
+            idx, d = self._current_preview_data()
+            drawer = {0: self._preview_dispatch, 1: self._preview_fee_refund,
+                      2: self._preview_yi_refund, 3: self._preview_reschedule,
+                      4: self._preview_building, 5: self._preview_commission}[idx]
+            drawer(paper, d)
+        except Exception:
+            # 預覽繪製失敗不能影響填寫／產出；紙上提示改按刷新
+            paper.text(397, 120, "預覽暫時無法繪製，請按「立即刷新預覽」", 14)
+
+    # ---------- 派車單（照範本表格列／欄） ----------
+    def _preview_dispatch(self, p, d):
+        title = d.get('title', '').strip() or '南投縣草屯地政事務所'
+        section = d.get('section', '').strip() or '第二課'
+        job_title = d.get('job_title', '').strip() or '測量員'
+        applicant = d.get('applicant', '').strip()
+        driver = d.get('driver', '').strip()
+        license_no = d.get('license_no', '').strip()
+        passengers = list(d.get('passengers') or [])
+        y, m, day = d.get('year', '').strip(), d.get('month', '').strip(), d.get('day', '').strip()
+        dt, rt = d.get('depart_time', '').strip(), d.get('return_time', '').strip()
+        if y and m and day:
+            if dt and rt:
+                time_text = f"{y}年{m}月{day}日{dt}至{y}年{m}月{day}日{rt}"
+            elif dt:
+                time_text = f"{y}年{m}月{day}日{dt}"
+            elif rt:
+                time_text = f"至{y}年{m}月{day}日{rt}"
+            else:
+                time_text = f"{y}年{m}月{day}日"
+        else:
+            time_text = ""
+        tc3_label = "第一課長" if section == "第一課" else "第三課長"
+        fuel = d.get('fuel_liter', '').strip()
+        liter_text = (f"{fuel} 公升" if fuel and not fuel.endswith("公升")
+                      else (fuel or "        公升"))
+        mileage = d.get('mileage', '').strip()
+        mileage_text = f"{mileage} 公里" if mileage and not mileage.endswith("公里") else mileage
+
+        L = {"align": "center", "size": 13}
+        V = {"align": "center", "size": 13}
+        rows = [
+            (54, [(682, f"{title}派車單", {"align": "center", "size": 19, "bold": True})]),
+            (92, [(110, "單位課長", L), (231, "", V), (110, "主任核示", L), (231, "", V)]),
+        ]
+        for label, value in (("單位", section), ("職稱", job_title), ("姓名", applicant)):
+            rows.append((42, [(90, "申請人", L), (80, label, L), (150, value, V),
+                              (90, tc3_label, L), (91, "", V), (90, "第二課長", L), (91, "", V)]))
+        for i in range(4):
+            p1 = passengers[i * 2] if i * 2 < len(passengers) else ""
+            p2 = passengers[i * 2 + 1] if i * 2 + 1 < len(passengers) else ""
+            rows.append((36, [(110, "共同用車人員", L), (185, p1, V), (186, p2, V),
+                              (100, "經辦員", L), (101, "", V)]))
+        rows += [
+            (40, [(110, "用車日期", L), (572, time_text, {"align": "center", "size": 12})]),
+            (40, [(110, "地點", L), (572, d.get('location', '').strip(), V)]),
+            (46, [(110, "事由", L), (572, d.get('purpose', '').strip(),
+                  {"align": "left", "size": 12.5})]),
+            (42, [(110, "司機姓名", L), (231, driver, V), (110, "駕 照 號 碼", L),
+                  (231, license_no, V)]),
+            (44, [(90, "行車記錄", L), (110, "出發行經地點", L),
+                  (241, d.get('depart_route', '').strip(), V), (90, "里 程 表", L),
+                  (151, d.get('start_mileage', '').strip(), V)]),
+            (44, [(90, "行車記錄", L), (110, "返回行經地點", L),
+                  (241, d.get('return_route', '').strip(), V), (90, "里 程 表", L),
+                  (151, d.get('end_mileage', '').strip(), V)]),
+            (44, [(90, "行車記錄", L), (110, "行駛公里數", L), (482, mileage_text, V)]),
+            (44, [(90, "行車記錄", L), (110, "核發加油單", L), (241, liter_text, V),
+                  (110, "領用人簽章", L), (131, "", V)]),
+            (66, [(110, "備註", L), (572, d.get('note', '').strip(),
+                  {"align": "left", "size": 12, "valign": "top"})]),
+        ]
+        p.table(56, 44, rows)
+
+    # ---------- 地政規費退還申請書（17 列，與 Word 相同列高比例） ----------
+    def _preview_fee_refund(self, p, d):
+        box = doc_generator.box_char
+        ref_tot = d.get('total_refund', '').strip()
+        refund_disp = f"  {ref_tot}  " if ref_tot else "            "
+        app_date = (f"{d.get('apply_year')} 年 {d.get('apply_month')} 月 {d.get('apply_day')} 日"
+                    if d.get('apply_year') else "　　年　 　月　 　日")
+        oth_desc = f" ({d.get('reason_other_desc', '')})" if d.get('reason_other') else ""
+
+        def case_parts(on, yk, mk, dk, nk):
+            if on:
+                return (d.get(yk, '').strip() or '    ', d.get(mk, '').strip() or '  ',
+                        d.get(dk, '').strip() or '  ', d.get(nk, '').strip() or '        ')
+            return '    ', '  ', '  ', '        '
+
+        sy, sm, sd, sno = case_parts(d.get('case_type_soil'), 'case_rec_y', 'case_rec_m',
+                                     'case_rec_d', 'case_no_soil')
+        by, bm, bd, bno = case_parts(d.get('case_type_build'), 'case_rec_y2', 'case_rec_m2',
+                                     'case_rec_d2', 'case_no_build')
+        t_case = (f"{box(d.get('case_type_soil', False))} {sy} 年 {sm} 月 {sd} 日草土字第 {sno} 號\n"
+                  f"{box(d.get('case_type_build', False))} {by} 年 {bm} 月 {bd} 日草建字第 {bno} 號")
+
+        def date_parts(on, yk, mk, dk):
+            if on:
+                return (d.get(yk, '').strip() or '   ', d.get(mk, '').strip() or '  ',
+                        d.get(dk, '').strip() or '  ')
+            return '   ', '  ', '  '
+
+        ry, rm, rd = date_parts(d.get('has_reject_date'), 'reject_y', 'reject_m', 'reject_d')
+        uy, um, ud = date_parts(d.get('has_survey_date'), 'survey_y', 'survey_m', 'survey_d')
+        fee_items = [('reg_fee', '登記費'), ('land_survey_fee', '土地複丈費'),
+                     ('supply_fee', '供應費（土地界標)'), ('cert_fee', '書狀費'),
+                     ('build_survey_fee', '建物測量費'), ('fine_fee', '罰鍰'), ('other_fee', '其他')]
+        parts = []
+        for k, name in fee_items:
+            v = d.get(k, '')
+            has = bool(v and str(v) != '0')
+            parts.append(f"{box(has)} {name} {v if has else '    '} 元")
+        t_fee = "    ".join(parts[:3]) + "\n" + "   ".join(parts[3:6]) + "   " + parts[6]
+
+        del_agree = d.get('delegate_agree', '')
+        if del_agree is True or del_agree in ('agree', 'True', 'true'):
+            c_agree, c_disagree = "☑", "□"
+        elif del_agree is False or del_agree in ('disagree', 'False', 'false'):
+            c_agree, c_disagree = "□", "☑"
+        else:
+            c_agree = c_disagree = "□"
+        agent_name = d.get('agent_name', '').strip()
+        agent_disp = f"  {agent_name}  " if agent_name else "                "
+        t_del = (f"本案委任{agent_disp}代理，\n{c_agree} 並同意    {c_disagree} 但不同意\n"
+                 f"以代理人為受領人。\n\n申請人簽章：")
+        t_rec = f"茲收到退還地政規費現金\n新臺幣{refund_disp}元整無訛。\n\n具領人:\n中華民國      年    月   日"
+
+        C = {"align": "center", "size": 12.5}
+        Lf = {"align": "left", "size": 12}
+        BIG = {"align": "center", "size": 15, "bold": True}
+        # 欄寬比例照 Word row_widths（dxa/10410*682），列高照 Word row_heights 等比放大
+        rows = [
+            (50, [(682, "地政規費退還申請書", {"align": "center", "size": 19, "bold": True})]),
+            (40, [(104, "受文機關", C), (275, d.get('target_agency', '南投縣草屯地政事務所'), Lf),
+                  (93, "申請日期", C), (210, app_date, C)]),
+            (48, [(104, "申請退費金額", dict(C, bold=True)),
+                  (578, f"總計新臺幣{refund_disp}元整", BIG)]),
+            (40, [(104, "申請退費原因", C),
+                  (578, f"{box(d.get('reason_reject', False))} 案件駁回    "
+                        f"{box(d.get('reason_withdraw', False))} 案件撤回    "
+                        f"{box(d.get('reason_other', False))} 其他依法令應予退還{oth_desc}", Lf)]),
+            (56, [(104, "原申請案號", C), (306, t_case, {"align": "left", "size": 11}),
+                  (141, f"{box(d.get('has_reject_date', False))} 駁（撤）回日期：\n{ry} 年 {rm} 月 {rd} 日",
+                   {"align": "left", "size": 10.5}),
+                  (131, f"{box(d.get('has_survey_date', False))} 已現場施測日期：\n{uy} 年 {um} 月 {ud} 日",
+                   {"align": "left", "size": 10.5})]),
+            (56, [(104, "退還種類", C), (578, t_fee, {"align": "left", "size": 11.5})]),
+            (40, [(104, "退還方式", C),
+                  (578, f"{box(d.get('pay_cash', False))} 領取現金    "
+                        f"{box(d.get('pay_check', False))} 領取支票："
+                        f"{box(d.get('check_mail', False))} 郵寄（自行檢附回郵信封）    "
+                        f"{box(d.get('check_self', False))} 親自領取",
+                   {"align": "left", "size": 11.5})]),
+            (40, [(104, "附繳證件", C),
+                  (578, f"{box(d.get('doc_receipt', False))} 收據第一聯正本，計 "
+                        f"{d.get('receipt_count', '').strip() or '   '} 張    "
+                        f"{box(d.get('doc_other', False))} 其他    "
+                        f"{box(d.get('doc_idcard', False))} 申請人身分證明文件 "
+                        f"{d.get('idcard_count', '').strip() or '   '} 張",
+                   {"align": "left", "size": 11.5})]),
+            (40, [(104, "申請人\n（繳款人）", C), (113, "姓名", C), (99, "身分證字號", C),
+                  (187, "住址", C), (99, "聯絡電話", C), (80, "簽章", C)]),
+            (44, [(104, "申請人", C), (113, d.get('app_name', ''), C), (99, d.get('app_id', ''), C),
+                  (187, d.get('app_addr', ''), {"align": "left", "size": 11.5}),
+                  (99, d.get('app_tel', ''), C), (80, "", C)]),
+            (44, [(104, "代理人", C), (113, d.get('agent_name', ''), C),
+                  (99, d.get('agent_id', ''), C),
+                  (187, d.get('agent_addr', ''), {"align": "left", "size": 11.5}),
+                  (99, d.get('agent_tel', ''), C), (80, "", C)]),
+            (78, [(104, "委任關係", C), (243, t_del, {"align": "left", "size": 11.5, "valign": "top"}),
+                  (93, "領訖人\n簽章", C),
+                  (242, t_rec, {"align": "left", "size": 11.5, "valign": "top"})]),
+            (64, [(104, "備註", C),
+                  (578, "退費方式1.申請人(即收據上之繳款人)親自持身分證、印章及收據正本，填具本退費申請書向本所4號收費櫃檯辦理。\n"
+                        "退費方式2.申請人(即收據上之繳款人)委託他人辦理時，請填具本退費申請書，受託人持雙方（委託人及受託人）身分證、印章及收據正本向本所4號收費櫃檯辦理。",
+                   {"align": "left", "size": 10.5, "valign": "top"})]),
+            (68, [(104, "說明", C),
+                  (578, d.get('desc_text', ''), {"align": "left", "size": 11, "valign": "top"})]),
+            (48, [(179, "核定退還規費總額", dict(C, bold=True)),
+                  (503, f"新臺幣{refund_disp}元整", BIG)]),
+            (38, [(136, t, C) for t in ("承辦人", "課長", "會辦人員", "核定", "退費人員")]
+                 + [(2, "", C)]),
+            (84, [(136, "", C)] * 5 + [(2, "", C)]),
+        ]
+        p.table(56, 40, rows)
+
+    # ---------- 溢繳地政規費退還簽辦單（10 列＋附註） ----------
+    def _preview_yi_refund(self, p, d):
+        box = doc_generator.box_char
+        fmt = doc_generator.format_fee_item
+        agency = d.get('target_agency', '').strip() or '南投縣草屯地政事務所'
+        title_text = agency if agency.endswith('溢繳地政規費退還簽辦單') \
+            else f"{agency}溢繳地政規費退還簽辦單"
+        ay = d.get('apply_y', '').strip() or '      '
+        am = d.get('apply_m', '').strip() or '    '
+        ad = d.get('apply_d', '').strip() or '    '
+        c_word = d.get('case_word', '草土').strip()
+        c_no = d.get('case_no', '').strip() or '              '
+        payer = d.get('payer', '').strip() or '              '
+        agent = d.get('agent', '').strip() or '              '
+        sub_agent = d.get('sub_agent', '').strip() or '              '
+        rec_word = d.get('rec_word', '').strip()
+        rec_no = d.get('rec_no', '').strip() or '              '
+        t1 = (f"{ay} 年  {am}  月  {ad} 日收件  {c_word}  字第 {c_no}  號\n"
+              f"繳款人：{payer}        代理人：{agent}        複代理人：{sub_agent}\n"
+              f"規費收據號碼：{rec_word or '      '}  字第  {rec_no}  號")
+
+        def fee(key):
+            v = d.get(key, '').strip()
+            return v, bool(v and str(v) != '0')
+
+        reg, chk_reg = fee('reg_fee')
+        cert, chk_cert = fee('cert_fee')
+        reg_fine, chk_rf = fee('reg_fine_fee')
+        land, chk_land = fee('land_survey_fee')
+        bld, chk_bld = fee('build_survey_fee')
+        fine, chk_fine = fee('fine_fee')
+        other, chk_oth = fee('other_fee')
+        oth_s = f"■其他 {other} 元" if chk_oth else "□其他         "
+        t2 = (f"{fmt(chk_reg, '登記費', reg)}    {fmt(chk_cert, '書狀費', cert)}\n"
+              f"{fmt(chk_rf, '登記費罰鍰', reg_fine)}    {fmt(chk_land, '土地複丈費', land)}\n"
+              f"{fmt(chk_bld, '建物測量費', bld)}    {fmt(chk_fine, '罰鍰', fine)}  {oth_s}")
+        copy_cnt = d.get('copy_count', '').strip()
+        copy_disp = f"  {copy_cnt}  " if copy_cnt else "      "
+        t3 = (f"為退還  {payer}  所溢繳之地政規費，茲檢送原\n"
+              f"{box(d.get('doc_type_reg', False))} 土地登記        "
+              f"{box(d.get('doc_type_sur', False))} 土地複丈        "
+              f"{box(d.get('doc_type_bld', False))} 建物測量        "
+              f"{box(d.get('doc_type_oth', False))} 其他\n"
+              f"申請書及規費收據第二聯影本{copy_disp}份，並已通知申請人（或代理人）附繳文件，移請退費人員辦理退費。")
+        del_agree = d.get('delegate_agree', '')
+        c_agree = "☑" if del_agree == 'agree' else "□"
+        c_disagree = "☑" if del_agree == 'disagree' else "□"
+        t5_del = (f"本案委任  {agent}  代理，\n{c_agree} 並同意    {c_disagree} 但不同意    以代理人為受領人。\n\n申請人簽章：")
+        fee_val = d.get('refund_fee', '').strip()
+        fee_disp = fee_val if fee_val and str(fee_val) != '0' else '          '
+        recv_str = d.get('receiver', '').strip() or '              '
+        t5_rec = (f"茲收到退還地政規費現金新臺幣  {fee_disp}  元整無訛。\n\n"
+                  f"具領人:  {recv_str}\n中華民國          年        月        日")
+        if fee_val and str(fee_val) != '0':
+            zh_fee = doc_generator.num_to_chinese_currency(fee_val)
+            t7 = f"新 臺 幣     {fee_val}     元 整 （{zh_fee}）"
+        else:
+            t7 = "新 臺 幣                  元 整 （                    ）"
+        notify_p = d.get('notify_person', '').strip()
+        notify_d = d.get('notify_date', '').strip()
+        notify_str = f"{notify_p}  {notify_d}" if (notify_p or notify_d) else ""
+        t9_notify = (f"{box(d.get('notify_by_phone', False))} 電話通知  "
+                     f"{box(d.get('notify_by_doc', False))} 發文通知\n通知人員簽章及日期：\n{notify_str}")
+
+        C = {"align": "center", "size": 12.5, "bold": True}
+        Lf = {"align": "left", "size": 12}
+        title_size = 15 if len(title_text) > 25 else (16 if len(title_text) > 22 else 18)
+        rows = [
+            (58, [(682, title_text, {"align": "center", "size": title_size, "bold": True})]),
+            (96, [(102, "申請案號", C), (580, t1, Lf)]),
+            (84, [(102, "退還種類", C), (580, t2, Lf)]),
+            (92, [(682, t3, Lf)]),
+            (52, [(102, "退還方式", C),
+                  (580, f"{box(d.get('pay_cash', False))} 領取現金    "
+                        f"{box(d.get('pay_check', False))} 領取支票："
+                        f"{box(d.get('check_mail', False))} 郵寄（自行檢附回郵信封）        "
+                        f"{box(d.get('check_self', False))} 親自領取", Lf)]),
+            (118, [(102, "委任關係", C),
+                   (272, t5_del, {"align": "left", "size": 12, "valign": "top"}),
+                   (76, "領訖人\n簽章", C),
+                   (232, t5_rec, {"align": "left", "size": 11.5, "valign": "top"})]),
+            (54, [(102, "備註", C), (580, d.get('note', ''), {"align": "left", "size": 11.5})]),
+            (62, [(164, "核定退還規費", C),
+                  (518, t7, {"align": "center", "size": 15, "bold": True})]),
+            (46, [(224, "第二課承辦\n及決行人員", {"align": "center", "size": 12, "bold": True}),
+                  (152, "退費通知", C), (150, "會辦人員", C), (156, "退費人員", C)]),
+            (112, [(224, "", Lf), (152, t9_notify, {"align": "center", "size": 10.5, "valign": "top"}),
+                   (150, "", Lf), (156, "", Lf)]),
+        ]
+        y = p.table(56, 40, rows)
+        notes = ["註1：本簽辦單應以收文方式辦理。",
+                 "註2：申領退還地政規費，申請人（或代理人）應檢具自行收納款項統一收據第一聯正本辦理，如因收據遺失並檢具切結書或於備註欄切結。",
+                 "正本：本所收費員    副本：本所承辦員"]
+        for i, note in enumerate(notes):
+            p.text(56, y + 22 + i * 26, note, 11, anchor="nw", wrap=682, justify="left")
+
+    # ---------- 改期複丈簽呈（公文版面：右上案類別框＋標題＋內文） ----------
+    def _preview_reschedule(self, p, d):
+        box = doc_generator.box_char
+        top_items = [f"{box(d.get('type_land', False))} 土地複丈",
+                     f"{box(d.get('type_build', False))} 建物複丈",
+                     f"{box(d.get('type_court', False))} 法院囑託",
+                     f"{box(d.get('type_other', False))} "
+                     f"{d.get('type_other_desc', '') if d.get('type_other') else '　　　'}"]
+        p.table(588, 44, [(34, [(150, t, {"align": "left", "size": 11.5})]) for t in top_items])
+        p.text(397, 238, "簽  呈", 28, bold=True)
+        ry = d.get('rec_y', '').strip() or '     '
+        rm = d.get('rec_m', '').strip() or '   '
+        rd = d.get('rec_d', '').strip() or '   '
+        rno = d.get('rec_no', '').strip() or '         '
+        sy = d.get('sur_y', '').strip() or '     '
+        sm = d.get('sur_m', '').strip() or '   '
+        sd = d.get('sur_d', '').strip() or '   '
+        rec_word = d.get('rec_word', '').strip()
+        if not rec_word:
+            rec_word = '草土' if d.get('rec_soil') else ('草建' if d.get('rec_build') else '')
+        rec_prefix = f"收件{rec_word}字第" if rec_word else "收件第"
+        x, w = 76, 642
+        y = 300
+        y = p.paragraph(x, y, w, f"查本所　{ry} 年　{rm} 月　{rd} 日{rec_prefix}　{rno} 號\n"
+                                 f"案件受指派於　{sy} 年　{sm} 月　{sd} 日前往實地複丈。", 15)
+        reasons = [(d.get('r_rain', False), "因是日遇雨天，無法實地測量作業。"),
+                   (d.get('r_complex', False), "因土地界址複雜，無法完成作業。"),
+                   (d.get('r_vast', False), "因土地面積遼闊，無法完成作業。"),
+                   (d.get('r_obstacle', False), "因現場有障礙物，無法完成作業。"),
+                   (d.get('r_toolong', False), "因會勘時間過長，無法完成作業。")]
+        for chk, text in reasons:
+            y = p.paragraph(x, y + 6, w, f"{box(chk)} {text}", 15)
+        other = (f"☑ 因 {d.get('r_other_desc', '')}，無法完成作業。" if d.get('r_other')
+                 else "□ 因　　　　　　　　　，無法完成作業。")
+        y = p.paragraph(x, y + 6, w, other, 15)
+        p.text(x + w, y + 34, "謹請鈞長改定日期辦理複丈", 15, anchor="ne")
+        p.text(x + w - 40, y + 72, "謹  呈", 15, anchor="ne")
+        ny = d.get('new_y', '').strip() or '     '
+        nm = d.get('new_m', '').strip() or '   '
+        nd = d.get('new_d', '').strip() or '   '
+        np_ = d.get('new_period', '').strip() or '  '
+        nh = d.get('new_hour', '').strip() or '   '
+        y = p.paragraph(x, y + 118, w,
+                        f"擬辦：一、另排定於　{ny} 年　{nm} 月　{nd} 日　{np_} 午　{nh} 時。\n"
+                        f"　　　二、俟核定後再據以辦理相關事宜。", 15)
+        # 簽核欄（Word 為透明無框線，預覽同樣不畫框，只留標題與批核空白）
+        sign_y = max(y + 30, 880)
+        for i, t in enumerate(("測量員", "課長", "秘書", "主任")):
+            p.text(x + 80 + i * 160, sign_y, t, 14, bold=True)
+        p.text(x + w, 1062,
+               f"中華民國 {d.get('sign_y', '')} 年 {d.get('sign_m', '')} 月 {d.get('sign_d', '')} 日",
+               13, anchor="e")
+
+    # ---------- 建物檢查表（標題＋填表日期＋10 列） ----------
+    def _preview_building(self, p, d):
+        agency = d.get('title_agency', '南投縣草屯地政事務所').strip() or '南投縣草屯地政事務所'
+        year = d.get('year', '115').strip() or '115'
+        p.text(397, 66, f"{agency}{year}年度新成屋三維圖資檢查表", 19, bold=True)
+        date_y, date_m, date_d = (d.get('date_y', '').strip(), d.get('date_m', '').strip(),
+                                  d.get('date_d', '').strip())
+        date_str = (f"填表日期: {date_y} 年 {date_m} 月 {date_d} 日"
+                    if (date_y or date_m or date_d) else "填表日期:     年    月    日")
+        p.text(76, 104, date_str, 13, anchor="w")
+        case_y = d.get('case_y', '').strip()
+        case_word = d.get('case_word', '草建').strip() or '草建'
+        case_no = d.get('case_no', '').strip()
+        case_full = f"{case_y}年{case_word}{case_no}" if (case_y or case_no) else ""
+        section = d.get('section', '').strip()
+        sec_str = f"{section}段" if section and not section.endswith("段") else (section or "")
+        bld_cnt = d.get('building_count', '1').strip() or '1'
+        no_cnt = d.get('number_count', '1').strip() or '1'
+        has_vec = d.get('has_vector', '').strip()
+        vec_box = "■是□否" if has_vec == 'yes' else ("□是■否" if has_vec == 'no' else "□是□否")
+        info = "\n".join([
+            f"收件案號: {case_full}(建物標示圖案件請填寫流水編)",
+            f"地段:{sec_str}",
+            f"棟數:{bld_cnt}",
+            f"建號數:{no_cnt}",
+            f"地籍測量實施規則第282條之2及第282條之3案件是否檢附向量檔  {vec_box}",
+            f"未檢附向量檔案件自行繪製完成日期:{d.get('draw_date', '').strip()}",
+        ])
+        check_items = [("1.建物平面圖各樓層相對位置是否正確", d.get('chk1', True)),
+                       ("2.建物位置是否正確", d.get('chk2', True)),
+                       ("3.建物樓高是否正確", d.get('chk3', True)),
+                       ("4.建物屬性是否正確(樓層、結構、門牌…)", d.get('chk4', True)),
+                       ("5.是否確實完成三維化作業(檢附三維模型畫面)", d.get('chk5', True))]
+        bld_no = d.get('bld_no', '').strip()
+        note_lines = ["※如有特殊情形請詳列於備註欄。",
+                      f"建號: ( {bld_no} )登畢後填寫" if bld_no else "建號: (      )登畢後填寫"]
+        if d.get('note', '').strip():
+            note_lines.append(d.get('note', '').strip())
+        C = {"align": "center", "size": 13, "bold": True}
+        rows = [
+            (196, [(642, info, {"align": "left", "size": 13.5, "valign": "top"})]),
+            (46, [(642, "檢查內容", C)]),
+        ]
+        for label, is_yes in check_items:
+            rows.append((46, [(642, f" {label}　　{'■是□否' if is_yes else '□是■否'}",
+                               {"align": "left", "size": 13.5})]))
+        rows += [
+            (92, [(90, "備註", C),
+                  (552, "\n".join(note_lines), {"align": "left", "size": 13, "valign": "top"})]),
+            (50, [(220, "承辦員", C), (222, "檢查人員", C), (200, "課長", C)]),
+            (150, [(220, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
+                   (222, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"}),
+                   (200, "年   月   日", {"align": "right", "size": 12, "valign": "bottom"})]),
+        ]
+        p.table(76, 128, rows)
+
+    # ---------- 囑託事項表（7 列，機關不寫死） ----------
+    def _preview_commission(self, p, d):
+        lb = doc_generator._commission_labels(d)
+        loc_text = d.get('location_text', '').strip()
+        if not loc_text:
+            parts = []
+            county = d.get('county', '南投縣').strip()
+            town = d.get('town', '草屯鎮').strip()
+            sec = d.get('section', '').strip()
+            subsec = d.get('sub_section', '').strip()
+            lno = d.get('land_no', '').strip()
+            if county:
+                parts.append(county)
+            if town:
+                parts.append(town)
+            if sec:
+                parts.append(sec if sec.endswith("段") else sec + "段")
+            if subsec:
+                parts.append(subsec if subsec.endswith("小段") else subsec + "小段")
+            if lno:
+                parts.append(lno if lno.endswith("地號") else lno + "地號")
+            loc_text = " ".join(parts)
+        time_text = d.get('time_text', '').strip()
+        if not time_text:
+            y, m, day = d.get('year', '').strip(), d.get('month', '').strip(), d.get('day', '').strip()
+            ampm, hr, mi = d.get('ampm', '').strip(), d.get('hour', '').strip(), d.get('minute', '').strip()
+            if y or m or day:
+                time_text = f"{y} 年 {m} 月 {day} 日{' ' + ampm + ' ' if ampm else ' '}{hr} 時 {mi} 分"
+        instructions = d.get('instructions', '').strip()
+        inst_text = f"{lb['inst_head']} :" + (f"\n{instructions}" if instructions else "")
+        C = {"align": "center", "size": 13}
+        Lf = {"align": "left", "size": 13}
+        rows = [
+            (64, [(642, lb['title'], {"align": "center", "size": 17, "bold": True})]),
+            (48, [(94, lb['name_label'], C), (206, lb['agency_name'], C),
+                  (94, "囑託文號", C), (248, d.get('doc_no', '').strip(), C)]),
+            (48, [(94, "坐落地號", C), (548, loc_text, Lf)]),
+            (48, [(94, "時間", C), (548, time_text, Lf)]),
+            (330, [(642, "說明略圖(點之記) :", {"align": "left", "size": 13, "valign": "top"})]),
+            (300, [(642, inst_text, {"align": "left", "size": 13, "valign": "top"})]),
+            (84, [(642, f"{lb['sig_label'].replace('  ', ' ')}　　　　簽章\n鑑 測 人 員　　　　簽章",
+                   {"align": "right", "size": 13, "valign": "bottom"})]),
+        ]
+        p.table(76, 52, rows)
 
     def generate_report(self):
         """產製 Word 報表"""
