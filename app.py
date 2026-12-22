@@ -918,7 +918,8 @@ class ReportApp(ctk.CTk):
             ("🧹 清空本表", self.clear_current_form),
             ("📝 帶入範例資料", lambda: self.load_sample_data(self.current_template_idx.get())),
             ("📅 帶入今日日期", self.apply_today_date),
-            ("📱 手機拍照辨識", self.open_mobile_ocr_window),
+            # 暫時停用手機拍照辨識以大幅瘦身執行檔（mobile_ocr_service.py 保留備份，日後可恢復）
+            # ("📱 手機拍照辨識", self.open_mobile_ocr_window),
         ]
         self.btn_update = None
         for text, cmd in tools:
@@ -4243,8 +4244,37 @@ class ReportApp(ctk.CTk):
         updater.check_has_update_silent(BASE_DIR, on_found)
 
     def check_for_updates(self):
-        """程式內檢查更新（背景執行 git pull，見 updater.py）"""
-        updater.check_for_updates(self, BASE_DIR, on_restart=self.save_state)
+        """程式內檢查更新（點擊立即顯示進度回饋，更新後自動重啟）"""
+        accent, _ = self.accent
+
+        def on_progress(btn_text, status_text):
+            if getattr(self, "btn_update", None) is not None:
+                self.btn_update.configure(text=btn_text, state="disabled")
+            if hasattr(self, "status_lbl"):
+                self.status_lbl.configure(text=status_text)
+
+        def on_done(status):
+            if getattr(self, "btn_update", None) is not None:
+                self.btn_update.configure(
+                    text="🔄 檢查更新",
+                    state="normal",
+                    fg_color="white",
+                    text_color=accent,
+                    hover_color="#e2e8f0",
+                )
+            if hasattr(self, "status_lbl"):
+                if status == "latest":
+                    self.status_lbl.configure(text="✨ 目前已經是最新版本。")
+                else:
+                    self.status_lbl.configure(text="✨ 系統就緒。請確認左側欄位後，點擊「產製 Word 報表」。")
+
+        updater.check_for_updates(
+            self,
+            BASE_DIR,
+            on_restart=self.save_state,
+            on_progress=on_progress,
+            on_done=on_done,
+        )
 
     def on_closing(self):
         """關閉視窗前立即儲存狀態"""

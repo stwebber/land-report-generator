@@ -46,10 +46,10 @@ def _classify_failure(output):
     return "更新失敗，請改用程式資料夾裡的「更新程式.bat」更新，或把下面的訊息截圖回報。"
 
 
-def _do_update(base_dir):
+def _do_update(base_dir, on_progress=None):
     """實際執行更新，回傳 (狀態, 訊息)。狀態：latest / updated / error。"""
     if getattr(sys, "frozen", False):
-        return _do_update_frozen(base_dir)
+        return _do_update_frozen(base_dir, on_progress=on_progress)
     if not os.path.isdir(os.path.join(base_dir, ".git")):
         return "error", "這個程式資料夾不是用 git 下載的（例如 ZIP 解壓），無法自動更新。\n請改用 git clone 下載一份，之後就能在程式內更新。"
     if shutil.which("git") is None:
@@ -166,11 +166,13 @@ def check_has_update_silent(base_dir, on_update_available):
     threading.Thread(target=_worker, daemon=True).start()
 
 
-def check_for_updates(parent, base_dir, on_restart=None):
+def check_for_updates(parent, base_dir, on_restart=None, on_progress=None, on_done=None):
     """
     檢查更新入口（給 app.py 的按鈕呼叫）。
     parent：主視窗；base_dir：程式資料夾；
-    on_restart：重新啟動前要先做的事（例如存檔），可省略。
+    on_restart：重新啟動前要先做的事（例如存檔），可省略；
+    on_progress(btn_text, status_text)：即時回報檢查／下載進度（主執行緒呼叫）；
+    on_done(status)：結束後恢復按鈕狀態（主執行緒呼叫）。
     """
     # 避免重複點擊同時跑兩個更新
     if getattr(parent, "_updating", False):
@@ -178,31 +180,71 @@ def check_for_updates(parent, base_dir, on_restart=None):
         return
     parent._updating = True
 
+    def notify_progress(btn_text, status_text):
+        if on_progress is None:
+            return
+        def _apply():
+            try:
+                if parent.winfo_exists():
+                    on_progress(btn_text, status_text)
+            except Exception:
+                pass
+        try:
+            parent.after(0, _apply)
+        except Exception:
+            pass
+
+    # 第一下點擊立即顯示回饋，避免使用者以為沒反應
+    if on_progress is not None:
+        try:
+            on_progress("⏳ 檢查中…", "⏳ 正在連線 GitHub 檢查更新，請稍候…")
+        except Exception:
+            pass
+
     def worker():
-        status, msg = _do_update(base_dir)
+        status, msg = _do_update(base_dir, on_progress=notify_progress)
 
         def show_result():
             parent._updating = False
             if status == "latest":
+                if on_done is not None:
+                    on_done(status)
                 messagebox.showinfo("檢查更新", msg, parent=parent)
             elif status == "updated":
-                if messagebox.askyesno("檢查更新", msg, parent=parent):
+                if on_progress is not None:
+                    try:
+                        on_progress("✅ 正在重啟…", "✅ 更新完成！正在自動存檔並重新啟動程式…")
+                    except Exception:
+                        pass
+
+                def _auto_restart():
                     try:
                         if on_restart is not None:
                             on_restart()
                         _restart(base_dir)
                         parent.destroy()
                     except Exception as e:
+                        if on_done is not None:
+                            on_done("error")
                         messagebox.showerror(
                             "重新啟動失敗",
                             f"更新已完成，但自動重新啟動失敗：{e}\n請手動關閉程式後再重新開啟。",
                             parent=parent,
                         )
+
+                # 稍候 0.6 秒讓使用者看到完成提示，隨即自動重啟
+                parent.after(600, _auto_restart)
             else:
+                if on_done is not None:
+                    on_done(status)
                 messagebox.showerror("檢查更新", msg, parent=parent)
 
         # 對話框要在主執行緒顯示
-        parent.after(0, show_result)
+        try:
+            if parent.winfo_exists():
+                parent.after(0, show_result)
+        except Exception:
+            pass
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -333,8 +375,10 @@ class _StripAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
         return new_req
 
 
-def _do_update_frozen(base_dir=None):
-    """打包版：查 Releases 最新版，下載新 exe 並替換目前檔案（支援私人專案驗證）。"""
+def _do_update_frozen(base_dir=None, on_progress=None):
+    """打包版：查 Releases 最新版，下載新 exe 並替換目前檔案（支援私人專案驗證與進度回報）。"""
+    if on_progress:
+        on_progress("⏳ 檢查中…", "⏳ 正在連線 GitHub 檢查最新版本…")
     token = _get_github_token(base_dir)
     api_headers = {
         "Accept": "application/vnd.github+json",
@@ -398,10 +442,39 @@ def _do_update_frozen(base_dir=None):
             )
             resp_cm = urllib.request.urlopen(dl_req, timeout=300, context=ssl_ctx)
 
+        if on_progress:
+            on_progress("⬇️ 下載中 0%", "⬇️ 發現新版本，正在下載更新檔…")
+
+        total_size = int(asset.get("size") or 0)
+        downloaded = 0
+        last_pct = -1
         with resp_cm as resp, open(new_path, "wb") as f:
-            shutil.copyfileobj(resp, f, length=1024 * 256)
+            if not total_size:
+                try:
+                    total_size = int(resp.headers.get("Content-Length") or 0)
+                except Exception:
+                    total_size = 0
+            while True:
+                chunk = resp.read(1024 * 256)
+                if not chunk:
+                    break
+                f.write(chunk)
+                downloaded += len(chunk)
+                if on_progress and total_size > 0:
+                    pct = min(100, int(downloaded * 100 / total_size))
+                    if pct >= last_pct + 3 or pct == 100:
+                        last_pct = pct
+                        mb_done = downloaded / (1024 * 1024)
+                        mb_total = total_size / (1024 * 1024)
+                        on_progress(
+                            f"⬇️ 下載中 {pct}%",
+                            f"⬇️ 正在下載新版本（{pct}%，{mb_done:.1f} / {mb_total:.1f} MB）…",
+                        )
+
         if os.path.getsize(new_path) < 1024 * 1024:
             raise IOError("下載的檔案太小，可能下載不完整")
+        if on_progress:
+            on_progress("⚙️ 套用中…", "⚙️ 正在套用新版本並準備自動重啟…")
         # Windows 允許把執行中的 exe 改名，再把新版放到原位置
         if os.path.exists(old_path):
             os.remove(old_path)

@@ -29,11 +29,11 @@ popd
 exit /b 1
 :py_found
 
-%PY% -c "import docx, customtkinter, PIL, qrcode, flask, rapidocr_onnxruntime" >nul 2>&1
+%PY% -c "import docx, customtkinter, PIL" >nul 2>&1
 if not errorlevel 1 goto :run_app
 echo First run: installing required packages...
 %PY% -m pip install -r requirements.txt
-%PY% -c "import docx, customtkinter, PIL, qrcode, flask, rapidocr_onnxruntime" >nul 2>&1
+%PY% -c "import docx, customtkinter, PIL" >nul 2>&1
 if not errorlevel 1 goto :run_app
 echo.
 echo [ERROR] Package installation failed. The program cannot start.

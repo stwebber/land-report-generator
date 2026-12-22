@@ -1,8 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_all, collect_data_files
-import os
+from PyInstaller.utils.hooks import collect_all
 
-extra_datas = collect_data_files('rapidocr_onnxruntime')
 # customtkinter 需一併打包主題與字型等資料檔（比照出納表單程式）
 ctk_datas, ctk_binaries, ctk_hiddenimports = collect_all('customtkinter')
 
@@ -12,12 +10,32 @@ a = Analysis(
     binaries=ctk_binaries,
     datas=[
         ('templates', 'templates'),
-    ] + ([('cloudflared.exe', '.')] if os.path.exists('cloudflared.exe') else []) + extra_datas + ctk_datas,
-    hiddenimports=['rapidocr_onnxruntime', 'flask', 'qrcode', 'PIL'] + ctk_hiddenimports,
+    ] + ctk_datas,
+    hiddenimports=['PIL'] + ctk_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        'mobile_ocr_service',
+        'rapidocr_onnxruntime',
+        'onnxruntime',
+        'cv2',
+        'numpy',
+        'shapely',
+        'flask',
+        'werkzeug',
+        'jinja2',
+        'qrcode',
+        'matplotlib',
+        'scipy',
+        'pandas',
+        'pytest',
+        'unittest',
+        'pydoc',
+        'doctest',
+        'xmlrpc',
+        'test',
+    ],
     noarchive=False,
     optimize=0,
 )
