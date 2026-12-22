@@ -268,6 +268,13 @@ class ReportApp(ctk.CTk):
         super().__init__()
         self._resolve_palette()
         self.title("🏛️ 地政公文報表產製系統 - 草屯地政事務所")
+        try:
+            _ico_base = getattr(sys, "_MEIPASS", BASE_DIR)
+            _ico_path = os.path.join(_ico_base, "app_icon.ico")
+            if os.path.isfile(_ico_path):
+                self.iconbitmap(_ico_path)
+        except Exception:
+            pass
         self.geometry("1420x880")
         self.minsize(1100, 750)
         self.configure(fg_color=self.P["app_bg"])
