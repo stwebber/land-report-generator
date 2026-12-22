@@ -16,6 +16,8 @@ output/
 app_config.json
 settings.json
 personnel_roster.json
+github_token.txt
+.github_token
 
 # OS / Editor
 .DS_Store

@@ -49,7 +49,7 @@ def _classify_failure(output):
 def _do_update(base_dir):
     """實際執行更新，回傳 (狀態, 訊息)。狀態：latest / updated / error。"""
     if getattr(sys, "frozen", False):
-        return _do_update_frozen()
+        return _do_update_frozen(base_dir)
     if not os.path.isdir(os.path.join(base_dir, ".git")):
         return "error", "這個程式資料夾不是用 git 下載的（例如 ZIP 解壓），無法自動更新。\n請改用 git clone 下載一份，之後就能在程式內更新。"
     if shutil.which("git") is None:
@@ -161,20 +161,78 @@ def _current_version():
         return (0, 0, 0), 0
 
 
-def _do_update_frozen():
-    """打包版：查 Releases 最新版，下載新 exe 並替換目前檔案。"""
-    req = urllib.request.Request(_RELEASES_API, headers={
+def _get_github_token(base_dir=None):
+    """嘗試取得 GitHub Token（環境變數 -> 本機 token 檔 -> gh CLI），失敗回傳 None。"""
+    for env_name in ("GITHUB_TOKEN", "GH_TOKEN"):
+        val = (os.environ.get(env_name) or "").strip()
+        if val:
+            return val
+
+    if base_dir:
+        for fname in ("github_token.txt", ".github_token"):
+            fpath = os.path.join(base_dir, fname)
+            if os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        val = f.read().strip()
+                    if val:
+                        return val
+                except Exception:
+                    pass
+
+    if shutil.which("gh"):
+        try:
+            kwargs = {}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            proc = subprocess.run(
+                ["gh", "auth", "token"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                **kwargs,
+            )
+            if proc.returncode == 0:
+                val = (proc.stdout or "").strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    return None
+
+
+class _StripAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
+    """跨網域跳轉（如 GitHub API 轉址到預簽名下載網址）時移除 Authorization，避免 400/401。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and new_req.host != req.host:
+            new_req.remove_header("Authorization")
+            new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+def _do_update_frozen(base_dir=None):
+    """打包版：查 Releases 最新版，下載新 exe 並替換目前檔案（支援私人專案驗證）。"""
+    token = _get_github_token(base_dir)
+    api_headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "land-report-generator-updater",
-    })
+    }
+    if token:
+        api_headers["Authorization"] = f"Bearer {token}"
+
+    req = urllib.request.Request(_RELEASES_API, headers=api_headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             release = json.load(resp)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 404):
             return "error", ("找不到可下載的新版（GitHub 回應 %d）。\n"
-                             "目前專案是私人專案，沒有 GitHub 帳號權限就無法下載更新檔。\n"
-                             "請聯絡管理者取得新版 .exe，或請管理者把下載方式改為公開。" % e.code)
+                             "目前專案是私人專案，需要 GitHub 登入權限才能下載更新檔。\n"
+                             "請確認這台電腦已登入 gh（GitHub CLI），或在程式資料夾放置 github_token.txt。" % e.code)
         return "error", f"檢查更新失敗（GitHub 回應 {e.code}），請稍後再試。"
     except Exception:
         return "error", "連不上 GitHub，請確認網路正常後再試一次。"
@@ -193,9 +251,26 @@ def _do_update_frozen():
     new_path = exe_path + ".new"
     old_path = exe_path + ".old"
     try:
-        req = urllib.request.Request(asset["browser_download_url"],
-                                     headers={"User-Agent": "land-report-generator-updater"})
-        with urllib.request.urlopen(req, timeout=300) as resp, open(new_path, "wb") as f:
+        if token and asset.get("url"):
+            # 私人專案附件需透過 API asset URL + octet-stream 下載，跨網域轉址時移除 Authorization
+            dl_req = urllib.request.Request(
+                asset["url"],
+                headers={
+                    "Accept": "application/octet-stream",
+                    "Authorization": f"Bearer {token}",
+                    "User-Agent": "land-report-generator-updater",
+                },
+            )
+            opener = urllib.request.build_opener(_StripAuthOnCrossHostRedirect)
+            resp_cm = opener.open(dl_req, timeout=300)
+        else:
+            dl_req = urllib.request.Request(
+                asset["browser_download_url"],
+                headers={"User-Agent": "land-report-generator-updater"},
+            )
+            resp_cm = urllib.request.urlopen(dl_req, timeout=300)
+
+        with resp_cm as resp, open(new_path, "wb") as f:
             shutil.copyfileobj(resp, f, length=1024 * 256)
         if os.path.getsize(new_path) < 1024 * 1024:
             raise IOError("下載的檔案太小，可能下載不完整")
@@ -210,7 +285,7 @@ def _do_update_frozen():
             raise
     except urllib.error.HTTPError as e:
         return "error", (f"下載新版失敗（GitHub 回應 {e.code}）。\n"
-                         "私人專案需要 GitHub 權限才能下載，請聯絡管理者取得新版 .exe。")
+                         "私人專案需要 GitHub 權限才能下載，請確認 gh 登入狀態或 github_token.txt。")
     except Exception as e:
         try:
             if os.path.exists(new_path):
