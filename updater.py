@@ -75,10 +75,43 @@ def _do_update(base_dir):
     return "updated", "更新完成！\n新版要重新開啟程式才會生效。\n\n要立即重新啟動嗎？（目前填寫的內容會先自動存檔）"
 
 
+def _clean_env_for_restart():
+    """移除 PyInstaller 單檔執行檔注入的暫存環境變數，避免新行程指向即將被刪除的舊 _MEI 目錄。"""
+    env = os.environ.copy()
+    for key in (
+        "_MEIPASS2",
+        "_PYI_APPLICATION_HOME_DIR",
+        "_PYI_ARCHIVE_FILE",
+        "_PYI_PARENT_PROCESS_LEVEL",
+        "_PYI_SPLASH_IPC",
+        "TCL_LIBRARY",
+        "TK_LIBRARY",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ):
+        env.pop(key, None)
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass and "PATH" in env:
+        norm_mei = os.path.normcase(os.path.abspath(meipass))
+        parts = [
+            p for p in env["PATH"].split(os.pathsep)
+            if p and os.path.normcase(os.path.abspath(p)) != norm_mei
+        ]
+        env["PATH"] = os.pathsep.join(parts)
+    return env
+
+
 def _restart(base_dir):
-    """關掉目前程式，再重新開啟（打包版開新 exe，原始碼版開 app.py）。"""
+    """關掉目前程式，再以乾淨環境重新開啟（打包版開新 exe，原始碼版開 app.py）。"""
+    env = _clean_env_for_restart()
     if getattr(sys, "frozen", False):
-        subprocess.Popen([os.path.abspath(sys.executable)], cwd=base_dir)
+        kwargs = {"cwd": base_dir, "env": env, "close_fds": True}
+        if os.name == "nt":
+            detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            kwargs["creationflags"] = detached | new_group
+        subprocess.Popen([os.path.abspath(sys.executable)], **kwargs)
         return
     app_py = os.path.join(base_dir, "app.py")
     python = sys.executable
@@ -87,10 +120,50 @@ def _restart(base_dir):
         pythonw = os.path.join(os.path.dirname(python), "pythonw.exe")
         if os.path.exists(pythonw):
             python = pythonw
-    kwargs = {}
+    kwargs = {"cwd": base_dir, "env": env, "close_fds": True}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen([python, app_py], cwd=base_dir, **kwargs)
+    subprocess.Popen([python, app_py], **kwargs)
+
+
+def check_has_update_silent(base_dir, on_update_available):
+    """
+    啟動時背景靜默檢查是否有新版本（不影響啟動速度，無更新或離線時完全靜默）。
+    有新版本時呼叫 on_update_available(version_label)。
+    """
+    def _worker():
+        try:
+            if getattr(sys, "frozen", False):
+                token = _get_github_token(base_dir)
+                headers = {
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "land-report-generator-updater",
+                }
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+                ssl_ctx = ssl.create_default_context()
+                req = urllib.request.Request(_RELEASES_API, headers=headers)
+                with urllib.request.urlopen(req, timeout=15, context=ssl_ctx) as resp:
+                    release = json.load(resp)
+                tag = release.get("tag_name", "")
+                latest = _parse_release_tag(tag)
+                if latest is not None and latest > _current_version():
+                    on_update_available(tag)
+            else:
+                if not os.path.isdir(os.path.join(base_dir, ".git")):
+                    return
+                if shutil.which("git") is None:
+                    return
+                code, _ = _run_git(base_dir, ["fetch", "--quiet", "origin"], timeout=20)
+                if code != 0:
+                    return
+                code, out = _run_git(base_dir, ["rev-list", "--count", "HEAD..origin/main"], timeout=10)
+                if code == 0 and out.strip().isdigit() and int(out.strip()) > 0:
+                    on_update_available(f"{out.strip()} 個更新")
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def check_for_updates(parent, base_dir, on_restart=None):

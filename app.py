@@ -38,6 +38,9 @@ if getattr(sys, 'frozen', False):
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+# 啟動時即刻於背景清除上次更新遺留的暫存檔（*.exe.old / *.exe.new）
+updater.cleanup_update_files(BASE_DIR)
+
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 CONFIG_FILE = os.path.join(BASE_DIR, "app_config.json")
 SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")  # 外觀設定（與出納表單程式相同格式）
@@ -289,7 +292,7 @@ class ReportApp(ctk.CTk):
         self._apply_font_scale()
         self.refresh_preview()
         self.protocol("WM_DELETE_WINDOW", self.on_closing)
-        updater.cleanup_update_files(BASE_DIR)
+        self.after(2000, self._start_background_update_check)
 
     # ---------- 外觀（比照出納表單程式）----------
     @property
@@ -917,11 +920,14 @@ class ReportApp(ctk.CTk):
             ("📅 帶入今日日期", self.apply_today_date),
             ("📱 手機拍照辨識", self.open_mobile_ocr_window),
         ]
+        self.btn_update = None
         for text, cmd in tools:
-            ctk.CTkButton(header_bar, text=text, font=self._font(12), height=34,
-                          corner_radius=10, fg_color="white", text_color=accent,
-                          hover_color="#e2e8f0", command=cmd).pack(
-                side=tk.RIGHT, padx=(0, 8), pady=10)
+            b = ctk.CTkButton(header_bar, text=text, font=self._font(12), height=34,
+                              corner_radius=10, fg_color="white", text_color=accent,
+                              hover_color="#e2e8f0", command=cmd)
+            b.pack(side=tk.RIGHT, padx=(0, 8), pady=10)
+            if cmd == self.check_for_updates:
+                self.btn_update = b
 
         # 2. 表單頁籤列（圓角鈕，選中主色）
         tab_bar_frame = ctk.CTkFrame(self, corner_radius=0, fg_color="transparent")
@@ -4208,6 +4214,33 @@ class ReportApp(ctk.CTk):
         if hasattr(self, "_save_timer") and self._save_timer:
             self.after_cancel(self._save_timer)
         self._save_timer = self.after(1000, self.save_state)
+
+    def _start_background_update_check(self):
+        """開啟程式後背景靜默檢查是否有新版本，有更新時於右上角顯示通知圖示"""
+        def on_found(ver_label):
+            def _notify():
+                try:
+                    if not self.winfo_exists():
+                        return
+                    if getattr(self, "btn_update", None) is not None:
+                        self.btn_update.configure(
+                            text="🔔 有新版本",
+                            fg_color="#ef4444",
+                            text_color="white",
+                            hover_color="#dc2626",
+                        )
+                    if hasattr(self, "status_lbl"):
+                        self.status_lbl.configure(
+                            text=f"🔔 發現新版本（{ver_label}），請點擊右上角「🔔 有新版本」立即更新！"
+                        )
+                except Exception:
+                    pass
+            try:
+                self.after(0, _notify)
+            except Exception:
+                pass
+
+        updater.check_has_update_silent(BASE_DIR, on_found)
 
     def check_for_updates(self):
         """程式內檢查更新（背景執行 git pull，見 updater.py）"""
