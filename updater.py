@@ -135,13 +135,48 @@ def check_for_updates(parent, base_dir, on_restart=None):
 
 
 # ---------------- 打包版（.exe）更新：GitHub Releases ----------------
+import glob
 import json
 import re
+import ssl
+import time
 import urllib.error
 import urllib.request
 
 _RELEASES_API = "https://api.github.com/repos/stwebber/land-report-generator/releases/latest"
 _ASSET_NAME = "land-report-generator.exe"
+
+
+def cleanup_update_files(base_dir=None):
+    """背景自動清除上次更新遺留的暫存檔（*.exe.old / *.exe.new）。"""
+    def _worker():
+        candidates = set()
+        if getattr(sys, "frozen", False):
+            exe_path = os.path.abspath(sys.executable)
+            candidates.add(exe_path + ".old")
+            candidates.add(exe_path + ".new")
+        if base_dir and os.path.isdir(base_dir):
+            for pat in ("*.exe.old", "*.exe.new", "*.exe.old.*"):
+                for p in glob.glob(os.path.join(base_dir, pat)):
+                    candidates.add(p)
+        if not candidates:
+            return
+        # 剛重啟時舊行程可能還在釋放檔案鎖，稍候並重試幾次
+        for attempt in range(6):
+            remaining = []
+            for path in list(candidates):
+                if not os.path.exists(path):
+                    continue
+                try:
+                    os.remove(path)
+                except OSError:
+                    remaining.append(path)
+            if not remaining:
+                return
+            candidates = set(remaining)
+            time.sleep(1.0 if attempt > 0 else 1.5)
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def _parse_release_tag(tag):
@@ -180,13 +215,24 @@ def _get_github_token(base_dir=None):
                 except Exception:
                     pass
 
-    if shutil.which("gh"):
+    gh_exe = shutil.which("gh")
+    if not gh_exe and os.name == "nt":
+        for cand in (
+            r"C:\Program Files\GitHub CLI\gh.exe",
+            r"C:\Program Files (x86)\GitHub CLI\gh.exe",
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "GitHub CLI", "gh.exe"),
+        ):
+            if cand and os.path.isfile(cand):
+                gh_exe = cand
+                break
+
+    if gh_exe:
         try:
             kwargs = {}
             if os.name == "nt":
                 kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             proc = subprocess.run(
-                ["gh", "auth", "token"],
+                [gh_exe, "auth", "token"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -224,24 +270,30 @@ def _do_update_frozen(base_dir=None):
     if token:
         api_headers["Authorization"] = f"Bearer {token}"
 
+    ssl_ctx = ssl.create_default_context()
     req = urllib.request.Request(_RELEASES_API, headers=api_headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=ssl_ctx) as resp:
             release = json.load(resp)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 404):
-            return "error", ("找不到可下載的新版（GitHub 回應 %d）。\n"
+            if token:
+                return "error", (f"無法取得最新版本（GitHub 回應 {e.code}）。\n"
+                                 "請確認 GitHub 登入憑證仍有效且具備此私人專案讀取權限。")
+            return "error", (f"找不到可下載的新版（GitHub 回應 {e.code}）。\n"
                              "目前專案是私人專案，需要 GitHub 登入權限才能下載更新檔。\n"
-                             "請確認這台電腦已登入 gh（GitHub CLI），或在程式資料夾放置 github_token.txt。" % e.code)
+                             "請確認這台電腦已登入 gh（GitHub CLI），或在程式資料夾放置 github_token.txt。")
         return "error", f"檢查更新失敗（GitHub 回應 {e.code}），請稍後再試。"
-    except Exception:
-        return "error", "連不上 GitHub，請確認網路正常後再試一次。"
+    except Exception as e:
+        return "error", f"連不上 GitHub（{e}），請確認網路正常後再試一次。"
 
     latest = _parse_release_tag(release.get("tag_name", ""))
     if latest is None:
         return "error", "最新版版本資訊格式不正確，請聯絡管理者。"
-    if latest <= _current_version():
-        return "latest", "已經是最新版，不用更新。"
+    cur = _current_version()
+    if latest <= cur:
+        cur_ver = ".".join(str(x) for x in cur[0])
+        return "latest", f"目前已經是最新版（v{cur_ver} build {cur[1]}），不用更新。"
 
     asset = next((a for a in release.get("assets", []) if a.get("name") == _ASSET_NAME), None)
     if not asset:
@@ -261,14 +313,17 @@ def _do_update_frozen(base_dir=None):
                     "User-Agent": "land-report-generator-updater",
                 },
             )
-            opener = urllib.request.build_opener(_StripAuthOnCrossHostRedirect)
+            opener = urllib.request.build_opener(
+                _StripAuthOnCrossHostRedirect,
+                urllib.request.HTTPSHandler(context=ssl_ctx),
+            )
             resp_cm = opener.open(dl_req, timeout=300)
         else:
             dl_req = urllib.request.Request(
                 asset["browser_download_url"],
                 headers={"User-Agent": "land-report-generator-updater"},
             )
-            resp_cm = urllib.request.urlopen(dl_req, timeout=300)
+            resp_cm = urllib.request.urlopen(dl_req, timeout=300, context=ssl_ctx)
 
         with resp_cm as resp, open(new_path, "wb") as f:
             shutil.copyfileobj(resp, f, length=1024 * 256)

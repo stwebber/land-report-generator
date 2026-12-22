@@ -29,10 +29,7 @@ except ImportError:  # 缺套件時給清楚提示，不要閃退看不懂
     raise SystemExit(1)
 import json
 import re
-from PIL import Image, ImageTk
-import qrcode
 import doc_generator
-import mobile_ocr_service
 import updater
 from version import DISPLAY_VERSION
 
@@ -292,6 +289,7 @@ class ReportApp(ctk.CTk):
         self._apply_font_scale()
         self.refresh_preview()
         self.protocol("WM_DELETE_WINDOW", self.on_closing)
+        updater.cleanup_update_files(BASE_DIR)
 
     # ---------- 外觀（比照出納表單程式）----------
     @property
@@ -1045,14 +1043,16 @@ class ReportApp(ctk.CTk):
             font=("微軟正黑體", 10), fg=self.P["muted"], bg=self.P["app_bg"])
         self.status_lbl.pack(side=tk.RIGHT, padx=10)
 
-        # 5. 建立各表單內容
-        self.form_frames = []
-        self.create_form_template_4()   # 派車單 (idx 0)
-        self.create_form_template_1()   # 地政規費退還申請書 (idx 1)
-        self.create_form_template_3()   # 溢繳地政規費退還簽辦單 (idx 2)
-        self.create_form_template_2()   # 改期複丈簽呈 (idx 3)
-        self.create_form_template_5()   # 建物檢查表 (idx 4)
-        self.create_form_template_6()   # 囑託事項表 (idx 5)
+        # 5. 延遲建立各表單內容（啟動時只建目前顯示的頁籤，其餘切換時才建立，大幅縮短開啟時間）
+        self.form_frames = [None] * 6
+        self._form_builders = [
+            self.create_form_template_4,   # 派車單 (idx 0)
+            self.create_form_template_1,   # 地政規費退還申請書 (idx 1)
+            self.create_form_template_3,   # 溢繳地政規費退還簽辦單 (idx 2)
+            self.create_form_template_2,   # 改期複丈簽呈 (idx 3)
+            self.create_form_template_5,   # 建物檢查表 (idx 4)
+            self.create_form_template_6,   # 囑託事項表 (idx 5)
+        ]
 
         self.switch_to_tab(self.current_template_idx.get())
     # =========================================================================
@@ -1951,7 +1951,7 @@ class ReportApp(ctk.CTk):
     # =========================================================================
     def create_form_template_4(self):
         f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
-        self.form_frames.append(f)
+        self.form_frames[0] = f
 
         # 1. 機關標題與申請人資訊
         sec1 = ttk.LabelFrame(f, text="【機關標題與申請人資訊】")
@@ -2157,7 +2157,7 @@ class ReportApp(ctk.CTk):
     # =========================================================================
     def create_form_template_1(self):
         f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
-        self.form_frames.append(f)
+        self.form_frames[1] = f
 
         sec1 = ttk.LabelFrame(f, text="【基本資訊】")
         sec1.pack(fill=tk.X, pady=5)
@@ -2488,7 +2488,7 @@ class ReportApp(ctk.CTk):
     # =========================================================================
     def create_form_template_2(self):
         f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
-        self.form_frames.append(f)
+        self.form_frames[3] = f
 
         # 1. 案件類別（單選，預設空白，無勾選時簽呈右上表格全為 □）
         sec1 = ttk.LabelFrame(f, text="【案件類別 (單選，預設空白)】")
@@ -2681,7 +2681,7 @@ class ReportApp(ctk.CTk):
     # =========================================================================
     def create_form_template_3(self):
         f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
-        self.form_frames.append(f)
+        self.form_frames[2] = f
 
         # 1. 申請案號與人員
         sec1 = ttk.LabelFrame(f, text="【機關標題、申請案號與人員】")
@@ -2938,7 +2938,7 @@ class ReportApp(ctk.CTk):
     # =========================================================================
     def create_form_template_5(self):
         f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
-        self.form_frames.append(f)
+        self.form_frames[4] = f
 
         # 1. 機關標題與填表日期
         sec1 = ttk.LabelFrame(f, text="【機關標題與填表日期】")
@@ -3099,7 +3099,7 @@ class ReportApp(ctk.CTk):
     # =========================================================================
     def create_form_template_6(self):
         f = tk.Frame(self.scrollable_form, bg=self.P["surface"], padx=10, pady=10)
-        self.form_frames.append(f)
+        self.form_frames[5] = f
 
         # 1. 囑託機關與文號（機關不寫死：法院／鎮公所調解委員會／自訂）
         sec1 = ttk.LabelFrame(f, text="【囑託機關與囑託文號】")
@@ -3432,8 +3432,14 @@ class ReportApp(ctk.CTk):
             self.status_lbl.configure(text=f"🧹 已清空【{form_name}】所有填寫欄位。")
 
     def show_form_frame(self, idx):
-        """顯示指定範本表單"""
+        """顯示指定範本表單（延遲建立尚未載入的頁籤）"""
+        if 0 <= idx < len(self.form_frames) and self.form_frames[idx] is None:
+            self._form_builders[idx]()
+            if hasattr(self, "_apply_font_scale"):
+                self._apply_font_scale()
         for i, frame in enumerate(self.form_frames):
+            if frame is None:
+                continue
             if i == idx:
                 frame.pack(fill=tk.BOTH, expand=True)
             else:
@@ -3701,6 +3707,7 @@ class ReportApp(ctk.CTk):
             status_lbl.config(text="⏳ 電腦正在離線辨識選取的照片...", fg="#e67e22")
             win.update()
             try:
+                import mobile_ocr_service
                 with open(path, "rb") as f:
                     res = mobile_ocr_service.parse_stamp_data(f.read())
                 if res.get("status") == "ok":
@@ -3790,6 +3797,9 @@ class ReportApp(ctk.CTk):
 
         def start_server_and_tunnel():
             try:
+                import mobile_ocr_service
+                import qrcode
+                from PIL import ImageTk
                 srv = mobile_ocr_service.MobileOCRServer(port=5000, on_data_received=lambda d: win.after(0, lambda: on_received(d)))
                 server_ref[0] = srv
                 srv.start_server_in_thread()

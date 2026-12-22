@@ -9,10 +9,16 @@ from io import BytesIO
 from PIL import Image
 from flask import Flask, request, jsonify, render_template_string
 
-# 載入離線 RapidOCR
-from rapidocr_onnxruntime import RapidOCR
+# 延遲載入離線 RapidOCR（只在實際點擊拍照辨識時才載入模型，大幅縮短主程式啟動時間）
+_ocr_engine = None
 
-ocr_engine = RapidOCR()
+
+def _get_ocr_engine():
+    global _ocr_engine
+    if _ocr_engine is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _ocr_engine = RapidOCR()
+    return _ocr_engine
 
 HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -361,6 +367,7 @@ def parse_stamp_data(image_bytes):
     best_result = None
     best_score = -1
     angles = [0, 90, 270, 180]
+    ocr_engine = _get_ocr_engine()
     for angle in angles:
         curr = img if angle == 0 else img.rotate(angle, expand=True)
         res, _ = ocr_engine(curr)
